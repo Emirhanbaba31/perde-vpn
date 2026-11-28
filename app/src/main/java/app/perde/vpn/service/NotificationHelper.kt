@@ -1,0 +1,115 @@
+package app.perde.vpn.service
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import app.perde.vpn.R
+import app.perde.vpn.core.tunnel.TunnelStatus
+import app.perde.vpn.core.tunnel.TunnelUiState
+
+class NotificationHelper(
+    private val context: Context,
+) {
+    private val appContext = context.applicationContext
+
+    init {
+        ensureChannel()
+    }
+
+    fun updateForState(state: TunnelUiState) {
+        val manager = NotificationManagerCompat.from(appContext)
+        when (val status = state.status) {
+            TunnelStatus.Disconnected, is TunnelStatus.Error -> {
+                manager.cancel(NOTIFICATION_ID)
+            }
+
+            is TunnelStatus.Connecting -> {
+                if (!canPostNotifications()) return
+                val notification = baseBuilder(
+                    title = "Perde • Bağlanıyor",
+                    text = status.message,
+                ).setProgress(0, 0, true).build()
+                runCatching { manager.notify(NOTIFICATION_ID, notification) }
+            }
+
+            is TunnelStatus.Connected -> {
+                if (!canPostNotifications()) return
+                val colo = state.trace?.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                val text = "${state.activeProfileName}$colo • Şifreli bağlantı aktif"
+                val notification = baseBuilder(
+                    title = "Perde Kalkanı Aktif",
+                    text = text,
+                ).build()
+                runCatching { manager.notify(NOTIFICATION_ID, notification) }
+            }
+        }
+    }
+
+    private fun baseBuilder(title: String, text: String): NotificationCompat.Builder {
+        val openIntent = Intent().apply {
+            setClassName(appContext.packageName, "app.perde.vpn.MainActivity")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val openPending = PendingIntent.getActivity(
+            appContext,
+            100,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val disconnectIntent = Intent(appContext, TunnelActionReceiver::class.java).apply {
+            action = PerdeIntents.ACTION_DISCONNECT
+        }
+        val disconnectPending = PendingIntent.getBroadcast(
+            appContext,
+            101,
+            disconnectIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_perde_shield)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(openPending)
+            .addAction(0, "Bağlantıyı Kes", disconnectPending)
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureChannel() {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Perde VPN Durumu",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Aktif şifreli tünel bağlantısını gösterir."
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "perde_vpn_status"
+        private const val NOTIFICATION_ID = 4201
+    }
+}

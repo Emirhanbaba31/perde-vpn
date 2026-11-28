@@ -12,11 +12,38 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
+        android:name=".PerdeApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:label="Perde"
         android:supportsRtl="true">
+
+        <service
+            android:name=".service.PerdeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_perde_shield"
+            android:label="Perde"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".service.TunnelActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name="org.amnezia.awg.backend.AbstractBackend$VpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Encrypted AmneziaWG/WARP VPN tunnel" />
+        </service>
     </application>
 
 </manifest>
