@@ -1,0 +1,160 @@
+package app.perde.vpn.core.tunnel
+
+import org.amnezia.awg.crypto.KeyPair
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PerdeConfigCodecTest {
+
+    private fun sampleWarpIdentity(): WarpIdentity {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        return WarpIdentity(
+            deviceId = "dev-1",
+            token = "tok-1",
+            privateKey = kp.privateKey.toBase64(),
+            publicKey = kp.publicKey.toBase64(),
+            peerPublicKey = peerKp.publicKey.toBase64(),
+            ipv4Address = "172.16.0.2/32",
+            ipv6Address = "2606:4700:110:8bd5::2/128",
+            licenseKey = "lic-1",
+            clientId = "VYX7",
+            warpPlus = false,
+        )
+    }
+
+    @Test
+    fun warpRuntimeConfLocksCloudflareHeadersAndMtu() {
+        val identity = sampleWarpIdentity()
+        val settings = AppSettings(
+            dpiPreset = DpiPreset.BALANCED,
+            dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+            lanBypassEnabled = true,
+        )
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.BALANCED,
+            settings = settings,
+        )
+
+        assertTrue(conf.contains("MTU = 1280"))
+        assertTrue(conf.contains("Jc = 40"))
+        assertTrue(conf.contains("Jmin = 25"))
+        assertTrue(conf.contains("Jmax = 450"))
+        assertTrue(conf.contains("S1 = 0"))
+        assertTrue(conf.contains("S2 = 0"))
+        assertTrue(conf.contains("H1 = 1"))
+        assertTrue(conf.contains("H2 = 2"))
+        assertTrue(conf.contains("H3 = 3"))
+        assertTrue(conf.contains("H4 = 4"))
+        assertTrue(conf.contains("Endpoint = 162.159.192.1:2408"))
+        assertFalse("LAN bypass runtime config must not use raw 0.0.0.0/0", conf.contains("AllowedIPs = 0.0.0.0/0"))
+
+        val parsed = PerdeConfigCodec.parseToAwgConfig(conf, excludedPackages = setOf("com.bank.app"))
+        assertEquals(1280, parsed.`interface`.mtu.orElse(-1))
+        assertEquals(setOf("com.bank.app"), parsed.`interface`.excludedApplications)
+    }
+
+    @Test
+    fun warpExportConfUsesCompactFullTunnelAllowedIps() {
+        val identity = sampleWarpIdentity()
+        val exportConf = PerdeConfigCodec.buildWarpExportConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.BALANCED,
+            dnsServers = DnsPreset.CLOUDFLARE_FAST.servers,
+        )
+
+        assertTrue(exportConf.contains("AllowedIPs = 0.0.0.0/0, ::/0"))
+        assertTrue("Export config must stay compact for QR scannability, was ${exportConf.length}", exportConf.length < 550)
+    }
+
+    @Test
+    fun customSplitRouteConfPreservesPrivateAllowedIpsAndDnsEvenWhenLanBypassOn() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val raw = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+            DNS = 10.8.0.1
+            Jc = 5
+            S1 = 15
+            S2 = 25
+            H1 = 101
+            H2 = 202
+            H3 = 303
+            H4 = 404
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 203.0.113.10:51820
+            AllowedIPs = 10.8.0.0/24
+        """.trimIndent()
+
+        val profile = CustomProfile(id = "c1", name = "Office", rawConf = raw, createdAtMs = 1L)
+        val settings = AppSettings(
+            dnsPreset = DnsPreset.ADGUARD,
+            lanBypassEnabled = true,
+        )
+
+        val runtime = PerdeConfigCodec.buildCustomRuntimeConf(profile, settings)
+        assertTrue(runtime.contains("AllowedIPs = 10.8.0.0/24"))
+        assertTrue(runtime.contains("DNS = 10.8.0.1"))
+        assertTrue(runtime.contains("S1 = 15"))
+        assertTrue(runtime.contains("H1 = 101"))
+    }
+
+    @Test
+    fun customFullTunnelConfAppliesLanBypassAndFallbackDnsWhenDnsMissing() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val raw = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.66.66.2/32
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 0.0.0.0/0, ::/0
+        """.trimIndent()
+
+        val profile = CustomProfile(id = "c2", name = "Full", rawConf = raw, createdAtMs = 1L)
+        val settings = AppSettings(
+            dnsPreset = DnsPreset.ADGUARD,
+            lanBypassEnabled = true,
+        )
+
+        val runtime = PerdeConfigCodec.buildCustomRuntimeConf(profile, settings)
+        assertTrue(runtime.contains("DNS = 94.140.14.14, 94.140.15.15"))
+        assertFalse(runtime.contains("AllowedIPs = 0.0.0.0/0"))
+    }
+
+    @Test
+    fun validateImportRejectsAmneziaVpnUriWithSpecificError() {
+        val result = PerdeConfigCodec.validateAndNormalizeImport("vpn://AAAAeJxLzs8...")
+        assertEquals(ImportResult.AmneziaUriUnsupported, result)
+    }
+
+    @Test
+    fun parseToAwgConfigNeverExcludesSelfPackage() {
+        val identity = sampleWarpIdentity()
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.LIGHT,
+            settings = AppSettings(lanBypassEnabled = false),
+        )
+        val parsed = PerdeConfigCodec.parseToAwgConfig(
+            confText = conf,
+            excludedPackages = setOf("app.perde.vpn", "com.bank.tr"),
+            selfPackageName = "app.perde.vpn",
+        )
+        assertEquals(setOf("com.bank.tr"), parsed.`interface`.excludedApplications)
+        assertFalse(parsed.`interface`.excludedApplications.contains("app.perde.vpn"))
+    }
+}
