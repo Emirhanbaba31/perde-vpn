@@ -1,5 +1,6 @@
 package app.perde.vpn.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -92,6 +93,14 @@ class PerdeTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (isLocked) {
+            unlockAndRun { handleTileClick() }
+        } else {
+            handleTileClick()
+        }
+    }
+
+    private fun handleTileClick() {
         val app = application as? PerdeApplication ?: return
         val manager = app.container.tunnelManager
         when (manager.state.value.status) {
@@ -110,6 +119,7 @@ class PerdeTileService : TileService() {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun launchAppForVpnPermission() {
         val intent = Intent().apply {
             setClassName(packageName, "app.perde.vpn.MainActivity")

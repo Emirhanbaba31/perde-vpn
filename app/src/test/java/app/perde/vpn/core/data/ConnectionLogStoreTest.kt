@@ -37,4 +37,14 @@ class ConnectionLogStoreTest {
         assertTrue(entries.first().contains("line-51"))
         assertTrue(entries.last().contains("line-250"))
     }
+
+    @Test
+    fun redactsBareBase64WireGuardKeys() {
+        val store = ConnectionLogStore(maxLines = 20)
+        val bareKey = "AbCdEf1234567890+/AbCdEf1234567890+/AbCdEf0="
+        store.log("CFG", "Parse error near $bareKey in section Interface")
+        val line = store.logs.value.single()
+        assertFalse("Bare base64 WG key leaked: $line", line.contains(bareKey))
+        assertTrue(line.contains("[REDACTED]"))
+    }
 }

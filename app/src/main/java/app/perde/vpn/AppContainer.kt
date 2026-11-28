@@ -21,9 +21,9 @@ class AppContainer(
     val cryptoBox = AndroidKeystoreCryptoBox()
     val logStore = ConnectionLogStore(maxLines = 200)
     val repository = PerdeRepository(appContext, cryptoBox)
-    val warpApi = WarpApiClient()
     val networkFingerprintProvider = NetworkFingerprintProvider(appContext)
     val backend = AmneziaGoBackendAdapter(appContext)
+    val warpApi = WarpApiClient(socketProtector = { socket -> backend.protectSocket(socket) })
 
     val tunnelManager = TunnelManager(
         store = repository,

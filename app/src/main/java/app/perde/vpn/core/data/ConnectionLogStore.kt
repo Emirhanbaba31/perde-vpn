@@ -42,6 +42,7 @@ class ConnectionLogStore(
             Regex("""(?i)(PresharedKey\s*=\s*)([^\s\r\n]+)"""),
             Regex("""(?i)(Bearer\s+)([A-Za-z0-9\-._~+/=]+)"""),
             Regex("""(?i)("(?:token|privateKey|private_key|license)"\s*:\s*")([^"]+)(")"""),
+            Regex("""(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])"""),
         )
 
         fun redactSecrets(input: String): String {
@@ -50,6 +51,7 @@ class ConnectionLogStore(
             out = SECRET_PATTERNS[1].replace(out, "$1[REDACTED]")
             out = SECRET_PATTERNS[2].replace(out, "$1[REDACTED]")
             out = SECRET_PATTERNS[3].replace(out, "$1[REDACTED]$3")
+            out = SECRET_PATTERNS[4].replace(out, "[REDACTED]")
             return out
         }
     }

@@ -9,6 +9,7 @@ import org.amnezia.awg.backend.GoBackend
 import org.amnezia.awg.backend.NoopTunnelActionHandler
 import org.amnezia.awg.backend.Tunnel
 import org.amnezia.awg.config.Config
+import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,10 +32,9 @@ class AmneziaGoBackendAdapter(
     }
 
     override suspend fun setUp(name: String, config: Config) = withContext(Dispatchers.IO) {
+        // AbstractBackend.setState(UP, newConfig) atomically swaps active configs under tunnelLock
+        // without dropping to DOWN first (avoiding cleartext leak & background startService traps).
         val tunnel = tunnelFor(name)
-        if (goBackend.getState(tunnel) == Tunnel.State.UP) {
-            goBackend.setState(tunnel, Tunnel.State.DOWN, null)
-        }
         goBackend.setState(tunnel, Tunnel.State.UP, config)
         Unit
     }
@@ -82,6 +82,11 @@ class AmneziaGoBackendAdapter(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val svc = activeVpnService() ?: return null
         return runCatching { svc.isLockdownEnabled }.getOrNull()
+    }
+
+    fun protectSocket(socket: Socket): Boolean {
+        val svc = activeVpnService() ?: return false
+        return runCatching { svc.protect(socket) }.getOrDefault(false)
     }
 
     private fun activeVpnService(): AbstractBackend.VpnService? {

@@ -91,6 +91,7 @@ object PerdeConfigCodec {
     ): String {
         val lines = profile.rawConf.lines()
         val hasInterfaceDns = hasKeyInSection(lines, "interface", "dns")
+        val effectiveDnsIps = extractInterfaceDnsIps(lines).ifEmpty { settings.resolveDnsServers() }
         val output = mutableListOf<String>()
         var currentSection = ""
         var injectedDns = false
@@ -111,7 +112,7 @@ object PerdeConfigCodec {
                 val key = trimmed.substringBefore("=").trim()
                 val value = trimmed.substringAfter("=").trim()
                 if (key.equals("AllowedIPs", ignoreCase = true) && settings.lanBypassEnabled) {
-                    val rewritten = rewriteFullTunnelAllowedIpsForLanBypass(value)
+                    val rewritten = rewriteFullTunnelAllowedIpsForLanBypass(value, effectiveDnsIps)
                     if (rewritten != null) {
                         output += "AllowedIPs = $rewritten"
                         continue
@@ -161,8 +162,11 @@ object PerdeConfigCodec {
 
         val lines = confText.lines()
         val hasIncludedApps = hasKeyInSection(lines, "interface", "includedapplications")
+        val hasExistingExcluded = hasKeyInSection(lines, "interface", "excludedapplications")
 
-        val finalConf = if (hasIncludedApps || safeExcluded.isEmpty()) {
+        val finalConf = if (hasIncludedApps) {
+            confText
+        } else if (safeExcluded.isEmpty() && !hasExistingExcluded) {
             confText
         } else {
             injectExcludedApplications(lines, safeExcluded, selfPackageName)
@@ -182,7 +186,7 @@ object PerdeConfigCodec {
         for (line in lines) {
             val trimmed = line.trim()
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                if (currentSection == "interface" && !replaced) {
+                if (currentSection == "interface" && !replaced && excluded.isNotEmpty()) {
                     out += "ExcludedApplications = ${excluded.joinToString(", ")}"
                     replaced = true
                 }
@@ -199,26 +203,31 @@ object PerdeConfigCodec {
                         .map { it.trim() }
                         .filter { it.isNotEmpty() && it != selfPackageName }
                     val merged = (existing + excluded).toSortedSet()
-                    out += "ExcludedApplications = ${merged.joinToString(", ")}"
+                    if (merged.isNotEmpty()) {
+                        out += "ExcludedApplications = ${merged.joinToString(", ")}"
+                    }
                     replaced = true
                     continue
                 }
             }
             out += line
         }
-        if (currentSection == "interface" && !replaced) {
+        if (currentSection == "interface" && !replaced && excluded.isNotEmpty()) {
             out += "ExcludedApplications = ${excluded.joinToString(", ")}"
         }
         return out.joinToString("\n")
     }
 
-    private fun rewriteFullTunnelAllowedIpsForLanBypass(rawAllowedIps: String): String? {
+    private fun rewriteFullTunnelAllowedIpsForLanBypass(
+        rawAllowedIps: String,
+        dnsIps: List<String>,
+    ): String? {
         val tokens = rawAllowedIps.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val hasFullV4 = tokens.any { it == "0.0.0.0/0" }
         val hasFullV6 = tokens.any { it == "::/0" }
         if (!hasFullV4 && !hasFullV6) return null
 
-        val rebuilt = mutableListOf<String>()
+        val rebuilt = LinkedHashSet<String>()
         for (token in tokens) {
             when (token) {
                 "0.0.0.0/0" -> rebuilt += CidrSubtractor.subtractIpv4(
@@ -234,7 +243,36 @@ object PerdeConfigCodec {
                 else -> rebuilt += token
             }
         }
+        // Keep host routes (/32 or /128) for configured DNS servers so tunnel-side private DNS never leaks.
+        for (dns in dnsIps) {
+            if (dns.contains(":") && hasFullV6) {
+                rebuilt += "$dns/128"
+            } else if (dns.contains(".") && hasFullV4) {
+                rebuilt += "$dns/32"
+            }
+        }
         return rebuilt.joinToString(", ")
+    }
+
+    private fun extractInterfaceDnsIps(lines: List<String>): List<String> {
+        var current = ""
+        val ips = mutableListOf<String>()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                current = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+            } else if (current == "interface" && trimmed.contains("=")) {
+                val key = trimmed.substringBefore("=").trim()
+                if (key.equals("DNS", ignoreCase = true)) {
+                    trimmed.substringAfter("=")
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { AppSettings.isLikelyIpLiteral(it) }
+                        .let(ips::addAll)
+                }
+            }
+        }
+        return ips
     }
 
     private fun hasKeyInSection(lines: List<String>, section: String, key: String): Boolean {

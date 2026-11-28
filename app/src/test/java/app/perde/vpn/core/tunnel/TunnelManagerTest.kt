@@ -69,8 +69,11 @@ class TunnelManagerTest {
         private val workingEndpoints: Set<String> = setOf("162.159.192.1:2408"),
     ) : TunnelBackend {
         val startedEndpoints = mutableListOf<String>()
+        var setDownCalls = 0
+        var alwaysOnCb: (() -> Unit)? = null
         var up = false
         var currentEndpoint: String = ""
+        var fakeHandshakeEpochMs: Long? = null
 
         override suspend fun setUp(name: String, config: Config) {
             val ep = config.peers.first().endpoint.orElse(null)?.toString().orEmpty()
@@ -80,6 +83,7 @@ class TunnelManagerTest {
         }
 
         override suspend fun setDown(name: String) {
+            setDownCalls++
             up = false
         }
 
@@ -87,14 +91,21 @@ class TunnelManagerTest {
             if (!up) return null
             val hasRx = workingEndpoints.any { currentEndpoint.contains(it) }
             return if (hasRx) {
-                TunnelStats(rxBytes = 2048L, txBytes = 1024L, latestHandshakeEpochMs = System.currentTimeMillis())
+                TunnelStats(
+                    rxBytes = 2048L,
+                    txBytes = 1024L,
+                    latestHandshakeEpochMs = fakeHandshakeEpochMs ?: System.currentTimeMillis(),
+                )
             } else {
                 TunnelStats(rxBytes = 0L, txBytes = 256L, latestHandshakeEpochMs = 0L)
             }
         }
 
         override fun isUp(name: String): Boolean = up
-        override fun setAlwaysOnCallback(cb: () -> Unit) = Unit
+        override fun setAlwaysOnCallback(cb: () -> Unit) {
+            alwaysOnCb = cb
+        }
+
         override fun isAlwaysOnActive(): Boolean? = false
         override fun isLockdownActive(): Boolean? = false
     }
@@ -306,5 +317,92 @@ class TunnelManagerTest {
         assertTrue(failedResult.isFailure)
         assertEquals("dev-1", store.getWarpIdentity()?.deviceId)
         assertTrue("Tunnel must remain connected on refresh failure", manager.state.value.status is TunnelStatus.Connected)
+    }
+
+    @Test
+    fun fallbackDoesNotDropTunnelBetweenAttempts() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:500"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "cell:28601" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+        assertEquals("Should not drop tunnel to DOWN between fallback attempts", 0, backend.setDownCalls)
+    }
+
+    @Test
+    fun alwaysOnCallbackDoesNotReconnectWhenAlreadyConnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val startsBefore = backend.startedEndpoints.size
+
+        backend.alwaysOnCb?.invoke()
+        advanceUntilIdle()
+
+        assertEquals(startsBefore, backend.startedEndpoints.size)
+    }
+
+    @Test
+    fun networkSwitchWithFreshHandshakeDoesNotTriggerFalseReconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val startsBefore = backend.startedEndpoints.size
+
+        // Simulate fresh handshake after roaming even with unchanged idle rxBytes
+        backend.fakeHandshakeEpochMs = System.currentTimeMillis() + 60_000L
+        manager.onUnderlyingNetworkChanged("wifi:2")
+        advanceUntilIdle()
+
+        assertEquals("Fresh handshake on new network should not trigger unnecessary reconnect", startsBefore, backend.startedEndpoints.size)
     }
 }

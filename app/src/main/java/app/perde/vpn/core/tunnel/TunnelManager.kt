@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,8 +42,11 @@ class TunnelManager(
     private var networkChangeJob: Job? = null
     private var networkObserverHandle: AutoCloseable? = null
 
+    @Volatile
     private var lastSampledRx: Long = 0L
+    @Volatile
     private var lastSampledTx: Long = 0L
+    @Volatile
     private var lastSampleTimeMs: Long = 0L
 
     private val _state = MutableStateFlow(TunnelUiState())
@@ -50,6 +54,10 @@ class TunnelManager(
 
     init {
         backend.setAlwaysOnCallback {
+            val current = _state.value.status
+            if (current is TunnelStatus.Connected || current is TunnelStatus.Connecting) {
+                return@setAlwaysOnCallback
+            }
             logStore.log("ALWAYS_ON", "Sistem Always-On VPN tetiklendi; son profil başlatılıyor.")
             connect()
         }
@@ -162,11 +170,15 @@ class TunnelManager(
                 return@launch
             }
 
-            // No distinct remembered route — verify if current tunnel stays alive after roaming
+            // No distinct remembered route — check if handshake refreshed or RX traffic progressed.
+            val switchStartMs = System.currentTimeMillis()
             val baselineRx = backend.getStats(TUNNEL_NAME)?.rxBytes ?: 0L
             delay(networkStallCheckMs)
             val afterStats = backend.getStats(TUNNEL_NAME)
-            val progressed = afterStats != null && afterStats.rxBytes > baselineRx
+            val progressed = afterStats != null && (
+                afterStats.rxBytes > baselineRx ||
+                    afterStats.latestHandshakeEpochMs >= switchStartMs
+                )
             if (!progressed && _state.value.status is TunnelStatus.Connected) {
                 logStore.log("NET", "Ağ geçişi sonrası trafik durakladı; otomatik kurtarma başlatılıyor.")
                 opMutex.withLock {
@@ -188,10 +200,9 @@ class TunnelManager(
             store.saveWarpIdentity(newIdentity)
             logStore.log("WARP", "Yeni WARP kimliği güvenle kaydedildi.")
 
-            val isCurrentlyConnectedWarp =
-                _state.value.status is TunnelStatus.Connected && _state.value.isBuiltinWarp
-            if (isCurrentlyConnectedWarp) {
-                opMutex.withLock {
+            // Re-check connected state INSIDE opMutex so a concurrent disconnect() is never undone.
+            opMutex.withLock {
+                if (_state.value.status is TunnelStatus.Connected && _state.value.isBuiltinWarp) {
                     connectInternal()
                 }
             }
@@ -348,17 +359,20 @@ class TunnelManager(
                     return
                 }
                 logStore.log("TUNNEL", "Deneme $attemptNum yanıt vermedi; sonraki yola geçiliyor.")
-                runCatching { backend.setDown(TUNNEL_NAME) }
             } catch (e: CancellationException) {
-                runCatching { backend.setDown(TUNNEL_NAME) }
+                withContext(NonCancellable) {
+                    runCatching { backend.setDown(TUNNEL_NAME) }
+                }
                 throw e
             } catch (e: Exception) {
                 lastException = e
                 logStore.log("TUNNEL", "Deneme $attemptNum hata verdi: ${e.message}")
-                runCatching { backend.setDown(TUNNEL_NAME) }
             }
         }
 
+        withContext(NonCancellable) {
+            runCatching { backend.setDown(TUNNEL_NAME) }
+        }
         val reason = lastException?.message?.let { " ($it)" }.orEmpty()
         setError(
             message = "Hiçbir WARP yolu yanıt vermedi$reason. Ağında sıkı DPI olabilir; Agresif DPI modunu veya özel bir .conf profilini deneyebilirsin.",
@@ -408,7 +422,9 @@ class TunnelManager(
                 )
             }
         } catch (e: CancellationException) {
-            runCatching { backend.setDown(TUNNEL_NAME) }
+            withContext(NonCancellable) {
+                runCatching { backend.setDown(TUNNEL_NAME) }
+            }
             throw e
         } catch (e: Exception) {
             logStore.log("TUNNEL", "Özel profil bağlantı hatası: ${e.message}")

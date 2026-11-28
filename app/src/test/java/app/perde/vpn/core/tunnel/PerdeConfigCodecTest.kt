@@ -157,4 +157,55 @@ class PerdeConfigCodecTest {
         assertEquals(setOf("com.bank.tr"), parsed.`interface`.excludedApplications)
         assertFalse(parsed.`interface`.excludedApplications.contains("app.perde.vpn"))
     }
+
+    @Test
+    fun parseToAwgConfigStripsSelfPackageEvenWhenGlobalExcludedIsEmpty() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val raw = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.66.66.2/32
+            ExcludedApplications = app.perde.vpn, com.bank.tr
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+
+        val parsed = PerdeConfigCodec.parseToAwgConfig(
+            confText = raw,
+            excludedPackages = emptySet(),
+            selfPackageName = "app.perde.vpn",
+        )
+        assertFalse(parsed.`interface`.excludedApplications.contains("app.perde.vpn"))
+        assertTrue(parsed.`interface`.excludedApplications.contains("com.bank.tr"))
+    }
+
+    @Test
+    fun customFullTunnelWithPrivateDnsRetainsDnsHostRouteUnderLanBypass() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val raw = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.66.66.2/32
+            DNS = 10.66.66.1
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+
+        val runtime = PerdeConfigCodec.buildCustomRuntimeConf(
+            profile = CustomProfile("c3", "Corp", raw, 1L),
+            settings = AppSettings(lanBypassEnabled = true),
+        )
+        assertTrue(
+            "Private DNS inside tunnel should keep /32 host route when LAN bypass is ON",
+            runtime.contains("10.66.66.1/32"),
+        )
+    }
 }

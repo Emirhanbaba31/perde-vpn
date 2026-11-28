@@ -3,6 +3,7 @@ package app.perde.vpn.core.warp
 import app.perde.vpn.core.tunnel.TraceResult
 import app.perde.vpn.core.tunnel.WarpIdentity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
@@ -10,14 +11,22 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 interface WarpApi {
     suspend fun register(publicKey: String, privateKey: String): WarpIdentity
@@ -25,20 +34,53 @@ interface WarpApi {
     suspend fun fetchTrace(): TraceResult
 }
 
+private class ProtectedSocketFactory(
+    private val protector: (Socket) -> Boolean,
+) : SocketFactory() {
+    private val delegate = getDefault()
+
+    override fun createSocket(): Socket = delegate.createSocket().also { protector(it) }
+
+    override fun createSocket(host: String?, port: Int): Socket =
+        delegate.createSocket(host, port).also { protector(it) }
+
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+        delegate.createSocket(host, port, localHost, localPort).also { protector(it) }
+
+    override fun createSocket(host: InetAddress?, port: Int): Socket =
+        delegate.createSocket(host, port).also { protector(it) }
+
+    override fun createSocket(
+        address: InetAddress?,
+        port: Int,
+        localAddress: InetAddress?,
+        localPort: Int,
+    ): Socket = delegate.createSocket(address, port, localAddress, localPort).also { protector(it) }
+}
+
 class WarpApiClient(
-    private val baseClient: OkHttpClient = OkHttpClient.Builder()
+    socketProtector: ((Socket) -> Boolean)? = null,
+    baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build(),
 ) : WarpApi {
 
-    private val traceClient: OkHttpClient by lazy {
+    // Registration/account client can protect sockets when Android Always-On + Lockdown is active.
+    private val regClient: OkHttpClient = if (socketProtector != null) {
         baseClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .socketFactory(ProtectedSocketFactory(socketProtector))
             .build()
+    } else {
+        baseClient
     }
+
+    // Trace client intentionally uses unprotected default sockets so verification MUST traverse the VPN tunnel.
+    private val traceClient: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
 
     private val jsonParser = Json { ignoreUnknownKeys = true }
     private val secureRandom = SecureRandom()
@@ -66,7 +108,7 @@ class WarpApiClient(
                     .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                     .build()
                 try {
-                    baseClient.newCall(request).execute().use { response ->
+                    regClient.newCall(request).awaitResponse().use { response ->
                         val body = response.body.string()
                         if (response.isSuccessful) {
                             return@withContext WarpParsers.parseRegistrationResponse(
@@ -104,13 +146,13 @@ class WarpApiClient(
                 .put(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            baseClient.newCall(request).execute().use { response ->
+            regClient.newCall(request).awaitResponse().use { response ->
                 val body = response.body.string()
                 if (!response.isSuccessful) {
                     throw IOException("WARP+ lisans doğrulaması başarısız (HTTP ${response.code})")
                 }
                 val parsed = runCatching { jsonParser.parseToJsonElement(body).jsonObject }.getOrNull()
-                val warpPlus = parsed?.get("warp_plus")?.jsonPrimitive?.booleanOrNull ?: true
+                val warpPlus = parsed?.get("warp_plus")?.jsonPrimitive?.booleanOrNull ?: false
                 val accountType = parsed?.get("account_type")?.jsonPrimitive?.content.orEmpty()
                 identity.copy(
                     licenseKey = trimmedLicense,
@@ -128,7 +170,7 @@ class WarpApiClient(
                 .get()
                 .build()
             try {
-                traceClient.newCall(request).execute().use { response ->
+                traceClient.newCall(request).awaitResponse().use { response ->
                     if (response.isSuccessful) {
                         val body = response.body.string()
                         val parsed = WarpParsers.parseTraceResponse(body)
@@ -143,6 +185,23 @@ class WarpApiClient(
             }
         }
         throw lastError ?: IOException("Gizlilik doğrulaması alınamadı")
+    }
+
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
     }
 
     private fun randomAlphanumeric(length: Int): String {

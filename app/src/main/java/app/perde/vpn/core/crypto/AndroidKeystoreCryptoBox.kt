@@ -3,18 +3,39 @@ package app.perde.vpn.core.crypto
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
+import java.util.Base64
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class AndroidKeystoreCryptoBox(
     private val alias: String = DEFAULT_ALIAS,
 ) : CryptoBox {
 
-    private val delegate = AesGcmCryptoBox(keyProvider = ::getOrCreateSecretKey)
+    override fun encrypt(plaintext: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        // Let AndroidKeyStore generate a fresh hardware-backed random 12-byte GCM IV.
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val iv = cipher.iv
+        require(iv.size == IV_LENGTH_BYTES) { "Unexpected GCM IV length: ${iv.size}" }
+        val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val payload = ByteArray(iv.size + encrypted.size)
+        System.arraycopy(iv, 0, payload, 0, iv.size)
+        System.arraycopy(encrypted, 0, payload, iv.size, encrypted.size)
+        return Base64.getEncoder().encodeToString(payload)
+    }
 
-    override fun encrypt(plaintext: String): String = delegate.encrypt(plaintext)
-
-    override fun decrypt(ciphertext: String): String = delegate.decrypt(ciphertext)
+    override fun decrypt(ciphertext: String): String {
+        val payload = Base64.getDecoder().decode(ciphertext)
+        require(payload.size > IV_LENGTH_BYTES) { "Ciphertext too short" }
+        val iv = payload.copyOfRange(0, IV_LENGTH_BYTES)
+        val encrypted = payload.copyOfRange(IV_LENGTH_BYTES, payload.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        val decrypted = cipher.doFinal(encrypted)
+        return String(decrypted, Charsets.UTF_8)
+    }
 
     @Synchronized
     private fun getOrCreateSecretKey(): SecretKey {
@@ -31,7 +52,7 @@ class AndroidKeystoreCryptoBox(
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setRandomizedEncryptionRequired(false)
+            .setRandomizedEncryptionRequired(true)
             .build()
         keyGenerator.init(spec)
         return keyGenerator.generateKey()
@@ -39,6 +60,9 @@ class AndroidKeystoreCryptoBox(
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val DEFAULT_ALIAS = "perde_master_key_v1"
+        private const val DEFAULT_ALIAS = "perde_master_key_v2"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_LENGTH_BYTES = 12
+        private const val TAG_LENGTH_BITS = 128
     }
 }

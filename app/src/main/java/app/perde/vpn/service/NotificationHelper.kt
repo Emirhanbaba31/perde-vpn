@@ -1,6 +1,7 @@
 package app.perde.vpn.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -32,24 +33,35 @@ class NotificationHelper(
             }
 
             is TunnelStatus.Connecting -> {
-                if (!canPostNotifications()) return
                 val notification = baseBuilder(
                     title = "Perde • Bağlanıyor",
                     text = status.message,
                 ).setProgress(0, 0, true).build()
-                runCatching { manager.notify(NOTIFICATION_ID, notification) }
+                postNotificationSafely(manager, notification)
             }
 
             is TunnelStatus.Connected -> {
-                if (!canPostNotifications()) return
                 val colo = state.trace?.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 val text = "${state.activeProfileName}$colo • Şifreli bağlantı aktif"
                 val notification = baseBuilder(
                     title = "Perde Kalkanı Aktif",
                     text = text,
                 ).build()
-                runCatching { manager.notify(NOTIFICATION_ID, notification) }
+                postNotificationSafely(manager, notification)
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postNotificationSafely(
+        manager: NotificationManagerCompat,
+        notification: android.app.Notification,
+    ) {
+        if (!canPostNotifications()) return
+        try {
+            manager.notify(NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
         }
     }
 
