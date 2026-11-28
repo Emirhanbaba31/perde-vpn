@@ -1,0 +1,2 @@
+-keep class org.amnezia.awg.** { *; }
+-keep class app.perde.vpn.core.tunnel.** { *; }
