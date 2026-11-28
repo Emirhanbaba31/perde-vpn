@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Perde</string>
+    <string name="tab_shield">Kalkan</string>
+    <string name="tab_profiles">Profiller</string>
+    <string name="tab_settings">Ayarlar</string>
+    <string name="status_connected">Korunuyor</string>
+    <string name="status_connecting">Bağlanıyor</string>
+    <string name="status_disconnected">Koruma Kapalı</string>
+    <string name="status_error">Bağlantı Hatası</string>
+    <string name="tap_to_protect">Gizlenmek için dokun</string>
+    <string name="tap_to_disconnect">Kesmek için dokun</string>
+    <string name="amnezia_uri_error">Bu AmneziaVPN\'in paketli formatı (vpn://). Lütfen Amnezia uygulamasından \"WireGuard / AmneziaWG .conf olarak paylaş\" seçeneğini kullanın.</string>
+</resources>

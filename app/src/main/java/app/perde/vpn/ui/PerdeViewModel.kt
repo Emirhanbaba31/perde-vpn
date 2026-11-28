@@ -1,0 +1,273 @@
+package app.perde.vpn.ui
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import app.perde.vpn.AppContainer
+import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
+import app.perde.vpn.core.tunnel.CustomProfile
+import app.perde.vpn.core.tunnel.DnsPreset
+import app.perde.vpn.core.tunnel.DpiPreset
+import app.perde.vpn.core.tunnel.FallbackPlanner
+import app.perde.vpn.core.tunnel.ImportResult
+import app.perde.vpn.core.tunnel.PerdeConfigCodec
+import app.perde.vpn.core.tunnel.TunnelStatus
+import app.perde.vpn.core.tunnel.TunnelUiState
+import app.perde.vpn.core.tunnel.WarpIdentity
+import app.perde.vpn.core.tunnel.WorkingEndpointRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+data class InstalledAppItem(
+    val packageName: String,
+    val label: String,
+    val isSystemApp: Boolean,
+)
+
+class PerdeViewModel(
+    private val container: AppContainer,
+) : ViewModel() {
+
+    val tunnelState: StateFlow<TunnelUiState> = container.tunnelManager.state
+    val settings: StateFlow<AppSettings> = container.repository.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = AppSettings(),
+    )
+    val warpIdentity: StateFlow<WarpIdentity?> = container.repository.warpIdentityFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = null,
+    )
+    val customProfiles: StateFlow<List<CustomProfile>> = container.repository.customProfilesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList(),
+    )
+    val networkMemory: StateFlow<Map<String, WorkingEndpointRecord>> =
+        container.repository.networkMemoryFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyMap(),
+        )
+    val logs: StateFlow<List<String>> = container.logStore.logs
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppItem>> = _installedApps.asStateFlow()
+
+    private val _appsLoading = MutableStateFlow(false)
+    val appsLoading: StateFlow<Boolean> = _appsLoading.asStateFlow()
+
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarMessages = _snackbarMessages.asSharedFlow()
+
+    fun connect() = container.tunnelManager.connect()
+    fun disconnect() = container.tunnelManager.disconnect()
+    fun cancelConnecting() = container.tunnelManager.cancelConnecting()
+    fun refreshVerification() = container.tunnelManager.refreshVerification()
+    fun sampleLiveStats() = container.tunnelManager.sampleLiveStats()
+
+    fun selectProfile(profileId: String) {
+        viewModelScope.launch {
+            val wasConnected = tunnelState.value.status is TunnelStatus.Connected
+            container.repository.updateSettings { it.copy(activeProfileId = profileId) }
+            if (wasConnected) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun updateDpiPreset(preset: DpiPreset) {
+        viewModelScope.launch {
+            container.repository.updateSettings { it.copy(dpiPreset = preset) }
+            if (tunnelState.value.status is TunnelStatus.Connected && tunnelState.value.isBuiltinWarp) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun updateDns(preset: DnsPreset, customDns: String = settings.value.customDns) {
+        viewModelScope.launch {
+            container.repository.updateSettings {
+                it.copy(dnsPreset = preset, customDns = customDns.trim())
+            }
+            if (tunnelState.value.status is TunnelStatus.Connected) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun setLanBypass(enabled: Boolean) {
+        viewModelScope.launch {
+            container.repository.updateSettings { it.copy(lanBypassEnabled = enabled) }
+            if (tunnelState.value.status is TunnelStatus.Connected) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun toggleExcludedApp(packageName: String, selfPackageName: String) {
+        if (packageName == selfPackageName) return
+        viewModelScope.launch {
+            container.repository.updateSettings { current ->
+                val next = current.excludedPackages.toMutableSet()
+                if (!next.add(packageName)) {
+                    next.remove(packageName)
+                }
+                next.remove(selfPackageName)
+                current.copy(excludedPackages = next)
+            }
+        }
+    }
+
+    fun importConfig(rawText: String, customName: String? = null): ImportResult {
+        val result = PerdeConfigCodec.validateAndNormalizeImport(rawText)
+        when (result) {
+            is ImportResult.Valid -> {
+                val finalName = customName?.trim().takeIf { !it.isNullOrBlank() } ?: result.suggestedName
+                val profile = CustomProfile(
+                    id = UUID.randomUUID().toString(),
+                    name = finalName,
+                    rawConf = result.normalizedConf,
+                    createdAtMs = System.currentTimeMillis(),
+                )
+                viewModelScope.launch {
+                    container.repository.upsertCustomProfile(profile)
+                    _snackbarMessages.tryEmit("\"$finalName\" profili eklendi.")
+                }
+            }
+
+            ImportResult.AmneziaUriUnsupported -> {
+                _snackbarMessages.tryEmit(
+                    "Bu AmneziaVPN'in paketli formatı (vpn://). Lütfen Amnezia'dan '.conf olarak paylaş' seçeneğini kullanın.",
+                )
+            }
+
+            is ImportResult.Invalid -> {
+                _snackbarMessages.tryEmit("Geçersiz yapılandırma: ${result.reason}")
+            }
+        }
+        return result
+    }
+
+    fun deleteCustomProfile(id: String) {
+        viewModelScope.launch {
+            val wasActive = settings.value.activeProfileId == id
+            container.repository.deleteCustomProfile(id)
+            if (wasActive && tunnelState.value.status is TunnelStatus.Connected) {
+                container.tunnelManager.disconnect()
+            }
+            _snackbarMessages.tryEmit("Profil silindi.")
+        }
+    }
+
+    fun buildExportConfForProfile(profileId: String): Pair<String, String>? {
+        if (profileId == BUILTIN_WARP_ID) {
+            val identity = warpIdentity.value ?: return null
+            val connected = tunnelState.value.status as? TunnelStatus.Connected
+            val endpoint = connected?.activeEndpoint
+                ?: networkMemory.value.values.maxByOrNull { it.lastSuccessEpochMs }?.endpoint
+                ?: FallbackPlanner.curatedEndpoints.first()
+            val preset = connected?.activePreset ?: settings.value.dpiPreset
+            val conf = PerdeConfigCodec.buildWarpExportConf(
+                identity = identity,
+                endpoint = endpoint,
+                dpiPreset = preset,
+                dnsServers = settings.value.resolveDnsServers(),
+            )
+            return "perde-warp.conf" to conf
+        }
+        val custom = customProfiles.value.firstOrNull { it.id == profileId } ?: return null
+        val safeFileName = custom.name.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .ifBlank { "perde-profil" }
+        return "$safeFileName.conf" to custom.rawConf
+    }
+
+    fun clearNetworkMemory() {
+        viewModelScope.launch {
+            container.repository.clearNetworkMemory()
+            _snackbarMessages.tryEmit("Ağ hafızası temizlendi.")
+        }
+    }
+
+    fun refreshWarpIdentity() {
+        viewModelScope.launch {
+            _snackbarMessages.tryEmit("Yeni WARP kimliği alınıyor...")
+            val res = container.tunnelManager.refreshWarpIdentity()
+            if (res.isSuccess) {
+                _snackbarMessages.tryEmit("WARP kimliği yenilendi.")
+            } else {
+                _snackbarMessages.tryEmit(
+                    "Yenilenemedi (eski kimlik korundu): ${res.exceptionOrNull()?.message ?: "Hata"}",
+                )
+            }
+        }
+    }
+
+    fun applyWarpPlusLicense(licenseKey: String) {
+        viewModelScope.launch {
+            val res = container.tunnelManager.applyWarpPlusLicense(licenseKey)
+            if (res.isSuccess) {
+                _snackbarMessages.tryEmit("WARP+ lisans anahtarı uygulandı.")
+            } else {
+                _snackbarMessages.tryEmit(res.exceptionOrNull()?.message ?: "Lisans uygulanamadı.")
+            }
+        }
+    }
+
+    fun clearLogs() = container.logStore.clear()
+
+    fun showMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    fun loadInstalledApps(context: Context) {
+        if (_installedApps.value.isNotEmpty() || _appsLoading.value) return
+        viewModelScope.launch {
+            _appsLoading.value = true
+            val selfPkg = context.packageName
+            val list = withContext(Dispatchers.IO) {
+                val pm = context.packageManager
+                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                apps.asSequence()
+                    .filter { it.packageName != selfPkg }
+                    .map { info ->
+                        val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        val label = runCatching { pm.getApplicationLabel(info).toString() }
+                            .getOrDefault(info.packageName)
+                        InstalledAppItem(
+                            packageName = info.packageName,
+                            label = label,
+                            isSystemApp = isSys,
+                        )
+                    }
+                    .sortedBy { it.label.lowercase() }
+                    .toList()
+            }
+            _installedApps.value = list
+            _appsLoading.value = false
+        }
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return PerdeViewModel(container) as T
+        }
+    }
+}
