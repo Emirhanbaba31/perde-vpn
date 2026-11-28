@@ -1,0 +1,39 @@
+package app.perde.vpn
+
+import android.content.Context
+import app.perde.vpn.core.crypto.AndroidKeystoreCryptoBox
+import app.perde.vpn.core.data.ConnectionLogStore
+import app.perde.vpn.core.data.PerdeRepository
+import app.perde.vpn.core.network.NetworkFingerprintProvider
+import app.perde.vpn.core.tunnel.AmneziaGoBackendAdapter
+import app.perde.vpn.core.tunnel.TunnelManager
+import app.perde.vpn.core.tunnel.TunnelUiState
+import app.perde.vpn.core.warp.WarpApiClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class AppContainer(
+    private val appContext: Context,
+    private val onNotificationStateChanged: ((TunnelUiState) -> Unit)? = null,
+) {
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val cryptoBox = AndroidKeystoreCryptoBox()
+    val logStore = ConnectionLogStore(maxLines = 200)
+    val repository = PerdeRepository(appContext, cryptoBox)
+    val warpApi = WarpApiClient()
+    val networkFingerprintProvider = NetworkFingerprintProvider(appContext)
+    val backend = AmneziaGoBackendAdapter(appContext)
+
+    val tunnelManager = TunnelManager(
+        store = repository,
+        backend = backend,
+        warpApi = warpApi,
+        logStore = logStore,
+        networkKeyProvider = { networkFingerprintProvider.currentNetworkKey() },
+        observeNetworkChanges = { cb -> networkFingerprintProvider.observeUnderlyingNetworkChanges(cb) },
+        onNotificationStateChanged = onNotificationStateChanged,
+        scope = applicationScope,
+        selfPackageName = appContext.packageName,
+    )
+}

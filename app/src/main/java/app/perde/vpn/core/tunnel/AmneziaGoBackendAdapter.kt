@@ -1,0 +1,100 @@
+package app.perde.vpn.core.tunnel
+
+import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.amnezia.awg.backend.AbstractBackend
+import org.amnezia.awg.backend.GoBackend
+import org.amnezia.awg.backend.NoopTunnelActionHandler
+import org.amnezia.awg.backend.Tunnel
+import org.amnezia.awg.config.Config
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+
+class AmneziaGoBackendAdapter(
+    context: Context,
+) : TunnelBackend {
+
+    private val goBackend = GoBackend(context.applicationContext, NoopTunnelActionHandler())
+    private val tunnels = ConcurrentHashMap<String, SimpleTunnel>()
+
+    private class SimpleTunnel(private val tunnelName: String) : Tunnel {
+        override fun getName(): String = tunnelName
+        override fun onStateChange(newState: Tunnel.State) = Unit
+        override fun isIpv4ResolutionPreferred(): Boolean = true
+        override fun isMetered(): Boolean = false
+    }
+
+    private fun tunnelFor(name: String): SimpleTunnel {
+        return tunnels.computeIfAbsent(name) { SimpleTunnel(it) }
+    }
+
+    override suspend fun setUp(name: String, config: Config) = withContext(Dispatchers.IO) {
+        val tunnel = tunnelFor(name)
+        if (goBackend.getState(tunnel) == Tunnel.State.UP) {
+            goBackend.setState(tunnel, Tunnel.State.DOWN, null)
+        }
+        goBackend.setState(tunnel, Tunnel.State.UP, config)
+        Unit
+    }
+
+    override suspend fun setDown(name: String) = withContext(Dispatchers.IO) {
+        val tunnel = tunnelFor(name)
+        if (goBackend.getState(tunnel) != Tunnel.State.DOWN) {
+            goBackend.setState(tunnel, Tunnel.State.DOWN, null)
+        }
+        Unit
+    }
+
+    override fun getStats(name: String): TunnelStats? {
+        val tunnel = tunnels[name] ?: return null
+        if (goBackend.getState(tunnel) != Tunnel.State.UP) return null
+        return runCatching {
+            val stats = goBackend.getStatistics(tunnel)
+            val latestHandshake = stats.peers()
+                .mapNotNull { key -> stats.peer(key)?.latestHandshakeEpochMillis() }
+                .maxOrNull() ?: 0L
+            TunnelStats(
+                rxBytes = stats.totalRx(),
+                txBytes = stats.totalTx(),
+                latestHandshakeEpochMs = latestHandshake,
+            )
+        }.getOrNull()
+    }
+
+    override fun isUp(name: String): Boolean {
+        val tunnel = tunnels[name] ?: return false
+        return runCatching { goBackend.getState(tunnel) == Tunnel.State.UP }.getOrDefault(false)
+    }
+
+    override fun setAlwaysOnCallback(cb: () -> Unit) {
+        AbstractBackend.setAlwaysOnCallback { cb() }
+    }
+
+    override fun isAlwaysOnActive(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val svc = activeVpnService() ?: return null
+        return runCatching { svc.isAlwaysOn }.getOrNull()
+    }
+
+    override fun isLockdownActive(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val svc = activeVpnService() ?: return null
+        return runCatching { svc.isLockdownEnabled }.getOrNull()
+    }
+
+    private fun activeVpnService(): AbstractBackend.VpnService? {
+        return runCatching {
+            val field = AbstractBackend::class.java.getDeclaredField("vpnService")
+            field.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val future = field.get(null) as? CompletableFuture<AbstractBackend.VpnService>
+            if (future != null && future.isDone && !future.isCompletedExceptionally) {
+                future.getNow(null)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+}
