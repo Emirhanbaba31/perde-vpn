@@ -67,18 +67,26 @@ class TunnelManagerTest {
 
     private class FakeBackend(
         private val workingEndpoints: Set<String> = setOf("162.159.192.1:2408"),
+        private val requireOutboundTrafficForHandshake: Boolean = false,
     ) : TunnelBackend {
         val startedEndpoints = mutableListOf<String>()
+        val meteredHistory = mutableListOf<Boolean>()
+        var lastIsMetered: Boolean = false
         var setDownCalls = 0
         var alwaysOnCb: (() -> Unit)? = null
         var up = false
         var currentEndpoint: String = ""
         var fakeHandshakeEpochMs: Long? = null
+        var fakeTxBytes: Long = 1024L
+        var outboundTrafficTriggered: Boolean = false
 
-        override suspend fun setUp(name: String, config: Config) {
+        override suspend fun setUp(name: String, config: Config, isMetered: Boolean) {
             val ep = config.peers.first().endpoint.orElse(null)?.toString().orEmpty()
             currentEndpoint = ep
+            lastIsMetered = isMetered
+            meteredHistory += isMetered
             startedEndpoints += ep
+            outboundTrafficTriggered = false
             up = true
         }
 
@@ -89,11 +97,12 @@ class TunnelManagerTest {
 
         override fun getStats(name: String): TunnelStats? {
             if (!up) return null
-            val hasRx = workingEndpoints.any { currentEndpoint.contains(it) }
+            val hasRx = workingEndpoints.any { currentEndpoint.contains(it) } &&
+                (!requireOutboundTrafficForHandshake || outboundTrafficTriggered)
             return if (hasRx) {
                 TunnelStats(
                     rxBytes = 2048L,
-                    txBytes = 1024L,
+                    txBytes = fakeTxBytes,
                     latestHandshakeEpochMs = fakeHandshakeEpochMs ?: System.currentTimeMillis(),
                 )
             } else {
@@ -112,6 +121,7 @@ class TunnelManagerTest {
 
     private class FakeWarpApi(
         var failRegister: Boolean = false,
+        var onFetchTrace: (() -> Unit)? = null,
     ) : WarpApi {
         var registerCalls = 0
         var traceCalls = 0
@@ -140,6 +150,7 @@ class TunnelManagerTest {
 
         override suspend fun fetchTrace(): TraceResult {
             traceCalls++
+            onFetchTrace?.invoke()
             return TraceResult(ip = "104.28.201.4", warpState = WarpTraceState.ON, colo = "IST", loc = "TR")
         }
     }
@@ -404,5 +415,216 @@ class TunnelManagerTest {
         advanceUntilIdle()
 
         assertEquals("Fresh handshake on new network should not trigger unnecessary reconnect", startsBefore, backend.startedEndpoints.size)
+    }
+
+    @Test
+    fun dataSaverBalancedPassesMeteredTrueAndCapsDpiPreset() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.AGGRESSIVE,
+                dataSaverPreset = DataSaverPreset.BALANCED,
+            )
+        }
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        val status = manager.state.value.status as TunnelStatus.Connected
+        assertEquals(DpiPreset.BALANCED, status.activePreset)
+        assertEquals(true, backend.lastIsMetered)
+
+        // Switching to LIGHT should turn forceMetered back to false
+        store.updateSettings { it.copy(dataSaverPreset = DataSaverPreset.LIGHT) }
+        manager.connect()
+        advanceUntilIdle()
+        assertEquals(false, backend.lastIsMetered)
+    }
+
+    @Test
+    fun dataSaverBalancedPassesMeteredTrueOnCustomProfile() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val customConf = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+            DNS = 10.8.0.1
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.10:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+        store.upsertCustomProfile(CustomProfile("c1", "Custom", customConf, 1L))
+        store.updateSettings {
+            it.copy(
+                activeProfileId = "c1",
+                dataSaverPreset = DataSaverPreset.BALANCED,
+            )
+        }
+        val backend = FakeBackend(workingEndpoints = emptySet())
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+        assertEquals(true, backend.lastIsMetered)
+    }
+
+    @Test
+    fun dataSaverUltraSkipsIdleStallCheckOnNetworkSwitchWithoutRememberedRoute() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.AGGRESSIVE,
+                dataSaverPreset = DataSaverPreset.ULTRA,
+            )
+        }
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val status = manager.state.value.status as TunnelStatus.Connected
+        assertEquals(DpiPreset.LIGHT, status.activePreset)
+        assertEquals(true, backend.lastIsMetered)
+        val startsBefore = backend.startedEndpoints.size
+
+        // Simulate stale handshake timestamp + flat RX while idle across network switch
+        backend.fakeHandshakeEpochMs = 1L
+        manager.onUnderlyingNetworkChanged("wifi:2")
+        advanceUntilIdle()
+
+        assertEquals(
+            "ULTRA (keepalive=0) must skip idle stall check and avoid reconnect loop",
+            startsBefore,
+            backend.startedEndpoints.size,
+        )
+    }
+
+    @Test
+    fun dataSaverUltraProbeTriggersHandshakeAndReusesSingleTraceResult() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.BALANCED,
+                dataSaverPreset = DataSaverPreset.ULTRA,
+            )
+        }
+        val backend = FakeBackend(
+            workingEndpoints = setOf("162.159.192.1:2408"),
+            requireOutboundTrafficForHandshake = true,
+        )
+        val api = FakeWarpApi(
+            onFetchTrace = { backend.outboundTrafficTriggered = true },
+        )
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 200L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+        assertEquals("Probe trace should be reused without a duplicate fetchTrace call", 1, api.traceCalls)
+        assertEquals("IST", manager.state.value.trace?.colo)
+    }
+
+    @Test
+    fun dataSaverUltraRecoversOnNetworkSwitchWhenOutboundTxGrowsWithoutRxReply() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.BALANCED,
+                dataSaverPreset = DataSaverPreset.ULTRA,
+            )
+        }
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 100L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val startsBefore = backend.startedEndpoints.size
+
+        // Simulate stale handshake + app sending outbound bytes (tx grows) with zero RX reply
+        backend.fakeHandshakeEpochMs = 1L
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        testScheduler.advanceTimeBy(75L) // past debounce, inside stall check window
+        backend.fakeTxBytes = 8192L
+        advanceUntilIdle()
+
+        assertTrue(
+            "ULTRA should auto-recover when outbound TX grows without RX/handshake progress",
+            backend.startedEndpoints.size > startsBefore,
+        )
     }
 }

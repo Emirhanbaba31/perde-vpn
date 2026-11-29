@@ -10,6 +10,48 @@ enum class DpiPreset(val jc: Int, val jmin: Int, val jmax: Int) {
     LIGHT(4, 40, 70),
     BALANCED(40, 25, 450),
     AGGRESSIVE(120, 23, 911),
+    ;
+
+    fun cappedAt(max: DpiPreset): DpiPreset = if (ordinal <= max.ordinal) this else max
+}
+
+@Serializable
+enum class DataSaverPreset(
+    val forceMetered: Boolean,
+    val blockAdsViaDns: Boolean,
+    val maxDpiPreset: DpiPreset,
+    val keepaliveSec: Int,
+) {
+    OFF(
+        forceMetered = false,
+        blockAdsViaDns = false,
+        maxDpiPreset = DpiPreset.AGGRESSIVE,
+        keepaliveSec = 25,
+    ),
+    LIGHT(
+        forceMetered = false,
+        blockAdsViaDns = true,
+        maxDpiPreset = DpiPreset.AGGRESSIVE,
+        keepaliveSec = 25,
+    ),
+    BALANCED(
+        forceMetered = true,
+        blockAdsViaDns = true,
+        maxDpiPreset = DpiPreset.BALANCED,
+        keepaliveSec = 25,
+    ),
+    AGGRESSIVE(
+        forceMetered = true,
+        blockAdsViaDns = true,
+        maxDpiPreset = DpiPreset.LIGHT,
+        keepaliveSec = 25,
+    ),
+    ULTRA(
+        forceMetered = true,
+        blockAdsViaDns = true,
+        maxDpiPreset = DpiPreset.LIGHT,
+        keepaliveSec = 0,
+    ),
 }
 
 @Serializable
@@ -53,6 +95,7 @@ data class WorkingEndpointRecord(
 data class AppSettings(
     val activeProfileId: String = BUILTIN_WARP_ID,
     val dpiPreset: DpiPreset = DpiPreset.BALANCED,
+    val dataSaverPreset: DataSaverPreset = DataSaverPreset.OFF,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE_FAST,
     val customDns: String = "",
     val lanBypassEnabled: Boolean = true,
@@ -65,6 +108,23 @@ data class AppSettings(
             .map { it.trim() }
             .filter { it.isNotEmpty() && isLikelyIpLiteral(it) }
         return parsed.ifEmpty { DnsPreset.CLOUDFLARE_FAST.servers }
+    }
+
+    fun isDnsOverriddenByDataSaver(): Boolean {
+        return dataSaverPreset.blockAdsViaDns &&
+            dnsPreset != DnsPreset.CUSTOM &&
+            dnsPreset != DnsPreset.ADGUARD
+    }
+
+    fun effectiveDnsServers(): List<String> {
+        if (dataSaverPreset.blockAdsViaDns && dnsPreset != DnsPreset.CUSTOM) {
+            return DnsPreset.ADGUARD.servers
+        }
+        return resolveDnsServers()
+    }
+
+    fun effectiveDpiPreset(): DpiPreset {
+        return dpiPreset.cappedAt(dataSaverPreset.maxDpiPreset)
     }
 
     companion object {

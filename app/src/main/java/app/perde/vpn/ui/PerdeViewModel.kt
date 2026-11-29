@@ -10,6 +10,7 @@ import app.perde.vpn.AppContainer
 import app.perde.vpn.core.tunnel.AppSettings
 import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
 import app.perde.vpn.core.tunnel.CustomProfile
+import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.FallbackPlanner
@@ -94,6 +95,15 @@ class PerdeViewModel(
         viewModelScope.launch {
             container.repository.updateSettings { it.copy(dpiPreset = preset) }
             if (tunnelState.value.status is TunnelStatus.Connected && tunnelState.value.isBuiltinWarp) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun updateDataSaverPreset(preset: DataSaverPreset) {
+        viewModelScope.launch {
+            container.repository.updateSettings { it.copy(dataSaverPreset = preset) }
+            if (tunnelState.value.status is TunnelStatus.Connected) {
                 container.tunnelManager.connect()
             }
         }

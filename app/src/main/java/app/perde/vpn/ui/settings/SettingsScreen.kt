@@ -1,6 +1,7 @@
 package app.perde.vpn.ui.settings
 
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lan
@@ -56,12 +58,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 import app.perde.vpn.core.tunnel.WarpIdentity
 import app.perde.vpn.core.tunnel.WorkingEndpointRecord
+import app.perde.vpn.ui.home.DataSaverPickerDialog
+import app.perde.vpn.ui.home.DpiQuickPickerDialog
+import app.perde.vpn.ui.home.dataSaverPresetLabel
+import app.perde.vpn.ui.home.dataSaverPresetSummary
 import app.perde.vpn.ui.home.dnsPresetShortLabel
 import app.perde.vpn.ui.home.dpiPresetDescription
 import app.perde.vpn.ui.home.dpiPresetLabel
@@ -76,6 +83,7 @@ fun SettingsScreen(
     onOpenExcludedApps: () -> Unit,
     onOpenLogs: () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
+    onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
     onSelectDns: (DnsPreset, String) -> Unit,
     onToggleLanBypass: (Boolean) -> Unit,
     onClearNetworkMemory: () -> Unit,
@@ -85,6 +93,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showDnsDialog by remember { mutableStateOf(false) }
     var showDpiDialog by remember { mutableStateOf(false) }
+    var showDataSaverDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -111,18 +120,41 @@ fun SettingsScreen(
                 onClick = onOpenExcludedApps,
             )
             SectionDivider()
+            val dnsSubtitle = if (settings.isDnsOverriddenByDataSaver()) {
+                "AdGuard (Veri Tasarrufu) • ${settings.effectiveDnsServers().joinToString(", ")}"
+            } else {
+                "${dnsPresetShortLabel(settings.dnsPreset)} (${settings.effectiveDnsServers().joinToString(", ")})"
+            }
             SettingsRow(
                 icon = Icons.Rounded.Dns,
                 title = "DNS Sunucusu",
-                subtitle = "${dnsPresetShortLabel(settings.dnsPreset)} (${settings.resolveDnsServers().joinToString(", ")})",
+                subtitle = dnsSubtitle,
                 onClick = { showDnsDialog = true },
             )
             SectionDivider()
+            val effectiveDpi = settings.effectiveDpiPreset()
+            val dpiSubtitle = if (effectiveDpi != settings.dpiPreset) {
+                "${dpiPresetLabel(settings.dpiPreset)} → ${dpiPresetLabel(effectiveDpi)} (Veri Tasarrufu sınırı)"
+            } else {
+                "${dpiPresetLabel(settings.dpiPreset)} • ${dpiPresetDescription(settings.dpiPreset)}"
+            }
             SettingsRow(
                 icon = Icons.Rounded.Bolt,
                 title = "DPI Gizleme Seviyesi",
-                subtitle = "${dpiPresetLabel(settings.dpiPreset)} • ${dpiPresetDescription(settings.dpiPreset)}",
+                subtitle = dpiSubtitle,
                 onClick = { showDpiDialog = true },
+            )
+            SectionDivider()
+            SettingsRow(
+                icon = Icons.Rounded.DataSaverOn,
+                title = "Veri Tasarrufu",
+                subtitle = "${dataSaverPresetLabel(settings.dataSaverPreset)} • ${
+                    dataSaverPresetSummary(
+                        preset = settings.dataSaverPreset,
+                        supportsMeteredFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+                    )
+                }",
+                onClick = { showDataSaverDialog = true },
             )
             SectionDivider()
             Row(
@@ -271,6 +303,7 @@ fun SettingsScreen(
         DnsSettingsDialog(
             currentPreset = settings.dnsPreset,
             currentCustomDns = settings.customDns,
+            overriddenByDataSaver = settings.isDnsOverriddenByDataSaver(),
             onDismiss = { showDnsDialog = false },
             onSave = { preset, custom ->
                 onSelectDns(preset, custom)
@@ -279,47 +312,25 @@ fun SettingsScreen(
         )
     }
 
-    if (showDpiDialog) {
-        AlertDialog(
-            onDismissRequest = { showDpiDialog = false },
-            containerColor = PerdeColors.SurfaceCard,
-            title = { Text("DPI Gizleme Seviyesi", color = PerdeColors.TextPrimary) },
-            text = {
-                Column {
-                    DpiPreset.entries.forEach { preset ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectDpiPreset(preset)
-                                    showDpiDialog = false
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = preset == settings.dpiPreset,
-                                onClick = {
-                                    onSelectDpiPreset(preset)
-                                    showDpiDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(selectedColor = PerdeColors.EmeraldPrimary),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Column {
-                                Text(dpiPresetLabel(preset), color = PerdeColors.TextPrimary)
-                                Text(
-                                    dpiPresetDescription(preset),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PerdeColors.TextSecondary,
-                                )
-                            }
-                        }
-                    }
-                }
+    if (showDataSaverDialog) {
+        DataSaverPickerDialog(
+            current = settings.dataSaverPreset,
+            onDismiss = { showDataSaverDialog = false },
+            onSelect = {
+                onSelectDataSaverPreset(it)
+                showDataSaverDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = { showDpiDialog = false }) { Text("Kapat", color = PerdeColors.EmeraldBright) }
+        )
+    }
+
+    if (showDpiDialog) {
+        DpiQuickPickerDialog(
+            current = settings.dpiPreset,
+            maxAllowed = settings.dataSaverPreset.maxDpiPreset,
+            onDismiss = { showDpiDialog = false },
+            onSelect = {
+                onSelectDpiPreset(it)
+                showDpiDialog = false
             },
         )
     }
@@ -455,6 +466,7 @@ private fun SectionDivider() {
 private fun DnsSettingsDialog(
     currentPreset: DnsPreset,
     currentCustomDns: String,
+    overriddenByDataSaver: Boolean,
     onDismiss: () -> Unit,
     onSave: (DnsPreset, String) -> Unit,
 ) {
@@ -472,6 +484,14 @@ private fun DnsSettingsDialog(
         title = { Text("DNS Sunucusu", color = PerdeColors.TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (overriddenByDataSaver) {
+                    Text(
+                        text = "Veri Tasarrufu aktifken reklam engelleme için AdGuard DNS uygulanır; Özel DNS seçersen kendi DNS'in korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PerdeColors.EmeraldBright,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
                 listOf(
                     DnsPreset.CLOUDFLARE_FAST to "Cloudflare 1.1.1.1 (En Hızlı)",
                     DnsPreset.CLOUDFLARE_SECURITY to "Cloudflare Güvenlik (1.1.1.2)",

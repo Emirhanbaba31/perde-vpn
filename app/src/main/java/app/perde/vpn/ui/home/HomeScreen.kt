@@ -3,6 +3,7 @@ package app.perde.vpn.ui.home
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -73,6 +75,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.TunnelStatus
@@ -92,6 +95,7 @@ fun HomeScreen(
     onRefreshVerification: () -> Unit,
     onSampleLiveStats: () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
+    onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
     onSelectDnsPreset: (DnsPreset, String) -> Unit,
     onOpenExcludedApps: () -> Unit,
     onOpenProfiles: () -> Unit,
@@ -102,6 +106,7 @@ fun HomeScreen(
     var revealIp by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDpiDialog by remember { mutableStateOf(false) }
+    var showDataSaverDialog by remember { mutableStateOf(false) }
     var showDnsDialog by remember { mutableStateOf(false) }
 
     val status = tunnelState.status
@@ -375,43 +380,84 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Quick Action Chips Row
-        Row(
+        // Quick Action Chips Grid (2x2)
+        val effectiveDpi = settings.effectiveDpiPreset()
+        val dpiChipValue = when {
+            !tunnelState.isBuiltinWarp -> "Özel Profil"
+            effectiveDpi != settings.dpiPreset -> "${dpiPresetLabel(settings.dpiPreset)} → ${dpiPresetLabel(effectiveDpi)}"
+            else -> dpiPresetLabel(settings.dpiPreset)
+        }
+        val dnsChipValue = when {
+            !tunnelState.isBuiltinWarp -> "Özel Profil"
+            settings.isDnsOverriddenByDataSaver() -> "AdGuard (Tasarruf)"
+            else -> dnsPresetShortLabel(settings.dnsPreset)
+        }
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            QuickChipCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Bolt,
-                label = "DPI Modu",
-                value = if (tunnelState.isBuiltinWarp) dpiPresetLabel(settings.dpiPreset) else "Özel Profil",
-                enabled = tunnelState.isBuiltinWarp,
-                onClick = { if (tunnelState.isBuiltinWarp) showDpiDialog = true },
-            )
-            QuickChipCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Dns,
-                label = "DNS",
-                value = if (tunnelState.isBuiltinWarp) dnsPresetShortLabel(settings.dnsPreset) else "Özel Profil",
-                enabled = tunnelState.isBuiltinWarp,
-                onClick = { if (tunnelState.isBuiltinWarp) showDnsDialog = true },
-            )
-            QuickChipCard(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Apps,
-                label = "Hariç",
-                value = "${settings.excludedPackages.size} uyg.",
-                enabled = true,
-                onClick = onOpenExcludedApps,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.DataSaverOn,
+                    label = "Veri Tasarrufu",
+                    value = dataSaverPresetLabel(settings.dataSaverPreset),
+                    enabled = true,
+                    onClick = { showDataSaverDialog = true },
+                )
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Bolt,
+                    label = "DPI Modu",
+                    value = dpiChipValue,
+                    enabled = tunnelState.isBuiltinWarp,
+                    onClick = { if (tunnelState.isBuiltinWarp) showDpiDialog = true },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Dns,
+                    label = "DNS",
+                    value = dnsChipValue,
+                    enabled = tunnelState.isBuiltinWarp,
+                    onClick = { if (tunnelState.isBuiltinWarp) showDnsDialog = true },
+                )
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Apps,
+                    label = "Hariç",
+                    value = "${settings.excludedPackages.size} uyg.",
+                    enabled = true,
+                    onClick = onOpenExcludedApps,
+                )
+            }
         }
 
         Spacer(Modifier.height(16.dp))
     }
 
+    if (showDataSaverDialog) {
+        DataSaverPickerDialog(
+            current = settings.dataSaverPreset,
+            onDismiss = { showDataSaverDialog = false },
+            onSelect = {
+                onSelectDataSaverPreset(it)
+                showDataSaverDialog = false
+            },
+        )
+    }
+
     if (showDpiDialog) {
         DpiQuickPickerDialog(
             current = settings.dpiPreset,
+            maxAllowed = settings.dataSaverPreset.maxDpiPreset,
             onDismiss = { showDpiDialog = false },
             onSelect = {
                 onSelectDpiPreset(it)
@@ -423,6 +469,7 @@ fun HomeScreen(
     if (showDnsDialog) {
         DnsQuickPickerDialog(
             current = settings.dnsPreset,
+            overriddenByDataSaver = settings.isDnsOverriddenByDataSaver(),
             onDismiss = { showDnsDialog = false },
             onSelect = { preset ->
                 onSelectDnsPreset(preset, settings.customDns)
@@ -685,8 +732,68 @@ private fun ErrorBanner(
 }
 
 @Composable
-private fun DpiQuickPickerDialog(
+fun DataSaverPickerDialog(
+    current: DataSaverPreset,
+    onDismiss: () -> Unit,
+    onSelect: (DataSaverPreset) -> Unit,
+) {
+    val supportsMeteredFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PerdeColors.SurfaceCard,
+        title = { Text("Veri Tasarrufu Seviyesi", color = PerdeColors.TextPrimary) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                DataSaverPreset.entries.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        RadioButton(
+                            selected = preset == current,
+                            onClick = { onSelect(preset) },
+                            colors = RadioButtonDefaults.colors(selectedColor = PerdeColors.EmeraldPrimary),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
+                            Text(
+                                text = "Tasarruf: ${dataSaverPresetLabel(preset)}",
+                                color = PerdeColors.TextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = dataSaverPresetDescription(preset, supportsMeteredFlag),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PerdeColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Not: DPI ve keepalive sınırı yalnızca Otomatik WARP için uygulanır. Özel .conf profillerinin kendi ayarları korunur.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PerdeColors.TextMuted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Kapat", color = PerdeColors.EmeraldBright) }
+        },
+    )
+}
+
+@Composable
+fun DpiQuickPickerDialog(
     current: DpiPreset,
+    maxAllowed: DpiPreset = DpiPreset.AGGRESSIVE,
     onDismiss: () -> Unit,
     onSelect: (DpiPreset) -> Unit,
 ) {
@@ -697,26 +804,35 @@ private fun DpiQuickPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DpiPreset.entries.forEach { preset ->
+                    val aboveCap = preset.ordinal > maxAllowed.ordinal
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelect(preset) }
+                            .clickable(enabled = !aboveCap) { onSelect(preset) }
                             .padding(vertical = 6.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = preset == current,
+                            enabled = !aboveCap,
                             onClick = { onSelect(preset) },
                             colors = RadioButtonDefaults.colors(selectedColor = PerdeColors.EmeraldPrimary),
                         )
                         Spacer(Modifier.width(6.dp))
                         Column {
-                            Text(dpiPresetLabel(preset), color = PerdeColors.TextPrimary)
                             Text(
-                                text = dpiPresetDescription(preset),
+                                text = dpiPresetLabel(preset),
+                                color = if (aboveCap) PerdeColors.TextMuted else PerdeColors.TextPrimary,
+                            )
+                            Text(
+                                text = if (aboveCap) {
+                                    "${dpiPresetDescription(preset)} • Veri Tasarrufu sınırı (${dpiPresetLabel(maxAllowed)}) üstünde"
+                                } else {
+                                    dpiPresetDescription(preset)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PerdeColors.TextSecondary,
+                                color = if (aboveCap) PerdeColors.TextMuted else PerdeColors.TextSecondary,
                             )
                         }
                     }
@@ -732,6 +848,7 @@ private fun DpiQuickPickerDialog(
 @Composable
 private fun DnsQuickPickerDialog(
     current: DnsPreset,
+    overriddenByDataSaver: Boolean,
     onDismiss: () -> Unit,
     onSelect: (DnsPreset) -> Unit,
 ) {
@@ -741,6 +858,14 @@ private fun DnsQuickPickerDialog(
         title = { Text("DNS Sunucusu", color = PerdeColors.TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (overriddenByDataSaver) {
+                    Text(
+                        text = "Veri Tasarrufu aktifken reklam engelleme için AdGuard DNS kullanılır. Kendi Özel DNS'ini Ayarlar'dan tanımlarsan korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PerdeColors.EmeraldBright,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
                 listOf(
                     DnsPreset.CLOUDFLARE_FAST to "Cloudflare 1.1.1.1 (En Hızlı)",
                     DnsPreset.CLOUDFLARE_SECURITY to "Cloudflare Güvenlik (Zararlı Engel)",
@@ -769,6 +894,61 @@ private fun DnsQuickPickerDialog(
             TextButton(onClick = onDismiss) { Text("Kapat", color = PerdeColors.EmeraldBright) }
         },
     )
+}
+
+fun dataSaverPresetLabel(preset: DataSaverPreset): String = when (preset) {
+    DataSaverPreset.OFF -> "Kapalı"
+    DataSaverPreset.LIGHT -> "Hafif"
+    DataSaverPreset.BALANCED -> "Dengeli"
+    DataSaverPreset.AGGRESSIVE -> "Agresif"
+    DataSaverPreset.ULTRA -> "Maksimum"
+}
+
+fun dataSaverPresetSummary(
+    preset: DataSaverPreset,
+    supportsMeteredFlag: Boolean = true,
+): String = when (preset) {
+    DataSaverPreset.OFF -> "Tam performans, kısıtlama yok"
+    DataSaverPreset.LIGHT -> "Reklam & izleyici DNS engeli"
+    DataSaverPreset.BALANCED -> if (supportsMeteredFlag) {
+        "Tarifeli ağ + AdGuard + DPI ≤ Dengeli"
+    } else {
+        "AdGuard + DPI ≤ Dengeli"
+    }
+
+    DataSaverPreset.AGGRESSIVE -> if (supportsMeteredFlag) {
+        "Tarifeli ağ + AdGuard + DPI ≤ Hafif"
+    } else {
+        "AdGuard + DPI ≤ Hafif"
+    }
+
+    DataSaverPreset.ULTRA -> "Agresif + keepalive kapalı (pil & boşta daha az ek yük)"
+}
+
+fun dataSaverPresetDescription(
+    preset: DataSaverPreset,
+    supportsMeteredFlag: Boolean = true,
+): String = when (preset) {
+    DataSaverPreset.OFF ->
+        "Standart kullanım. Wi-Fi sınırsız, mobil veri kendi ayarında kalır; DPI ve keepalive kısıtlanmaz."
+
+    DataSaverPreset.LIGHT ->
+        "AdGuard DNS ile reklam ve izleyicileri engeller (~%10–30 web/uygulama tasarrufu). Özel DNS korunur, DPI kısıtlanmaz."
+
+    DataSaverPreset.BALANCED -> if (supportsMeteredFlag) {
+        "AdGuard reklam engeli + VPN tarifeli (kotalı) ağ bildirilir (Wi-Fi dahil yedek/güncellemeleri kısar) + WARP DPI tavanı Dengeli."
+    } else {
+        "AdGuard reklam engeli + WARP DPI tavanı Dengeli. (Tarifeli ağ bildirimi Android 10+ gerektirir.)"
+    }
+
+    DataSaverPreset.AGGRESSIVE -> if (supportsMeteredFlag) {
+        "Tarifeli ağ + AdGuard + WARP DPI gürültü paketleri Hafif (Jc=4) ile sınırlanır. Sıkı operatör DPI ağlarında bağlanma zorlaşabilir."
+    } else {
+        "AdGuard reklam engeli + WARP DPI gürültü paketleri Hafif (Jc=4) ile sınırlanır. Sıkı operatör DPI ağlarında bağlanma zorlaşabilir."
+    }
+
+    DataSaverPreset.ULTRA ->
+        "Agresif + WARP keepalive kapatılır (boşta gereksiz yeniden el sıkışmaları keser, pil ve arka plan ek yükünü azaltır). Boşta bildirimler gecikebilir."
 }
 
 fun dpiPresetLabel(preset: DpiPreset): String = when (preset) {

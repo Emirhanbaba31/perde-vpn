@@ -208,4 +208,112 @@ class PerdeConfigCodecTest {
             runtime.contains("10.66.66.1/32"),
         )
     }
+
+    @Test
+    fun dataSaverUltraOmitsPersistentKeepaliveAndUsesAdGuardWhileKeepingCloudflareLock() {
+        val identity = sampleWarpIdentity()
+        val settings = AppSettings(
+            dpiPreset = DpiPreset.BALANCED,
+            dataSaverPreset = DataSaverPreset.ULTRA,
+            dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+            lanBypassEnabled = false,
+        )
+
+        assertTrue(settings.isDnsOverriddenByDataSaver())
+        assertEquals(DnsPreset.ADGUARD.servers, settings.effectiveDnsServers())
+        assertEquals(DpiPreset.LIGHT, settings.effectiveDpiPreset())
+
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = settings.effectiveDpiPreset(),
+            settings = settings,
+        )
+
+        assertFalse("ULTRA data saver must omit PersistentKeepalive", conf.contains("PersistentKeepalive"))
+        assertTrue(conf.contains("DNS = 94.140.14.14, 94.140.15.15"))
+        assertTrue(conf.contains("MTU = 1280"))
+        assertTrue(conf.contains("S1 = 0"))
+        assertTrue(conf.contains("S2 = 0"))
+        assertTrue(conf.contains("H1 = 1"))
+        assertTrue(conf.contains("H2 = 2"))
+        assertTrue(conf.contains("H3 = 3"))
+        assertTrue(conf.contains("H4 = 4"))
+
+        val parsed = PerdeConfigCodec.parseToAwgConfig(conf, excludedPackages = emptySet())
+        assertFalse(parsed.peers.first().persistentKeepalive.isPresent)
+    }
+
+    @Test
+    fun dataSaverRespectsCustomDnsAndDoesNotAffectWarpExport() {
+        val identity = sampleWarpIdentity()
+        val customDnsSettings = AppSettings(
+            dataSaverPreset = DataSaverPreset.AGGRESSIVE,
+            dnsPreset = DnsPreset.CUSTOM,
+            customDns = "9.9.9.9, 149.112.112.112",
+        )
+        assertFalse(customDnsSettings.isDnsOverriddenByDataSaver())
+        assertEquals(listOf("9.9.9.9", "149.112.112.112"), customDnsSettings.effectiveDnsServers())
+
+        val cfSettings = AppSettings(
+            dataSaverPreset = DataSaverPreset.ULTRA,
+            dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+        )
+        val exportConf = PerdeConfigCodec.buildWarpExportConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.BALANCED,
+            dnsServers = cfSettings.resolveDnsServers(),
+        )
+        assertTrue("Export must keep standard keepalive", exportConf.contains("PersistentKeepalive = 25"))
+        assertTrue("Export must keep user's own DNS", exportConf.contains("DNS = 1.1.1.1, 1.0.0.1"))
+    }
+
+    @Test
+    fun dataSaverPreservesCustomProfileOwnDnsKeepaliveAndJunkWhileInjectingAdGuardWhenDnsMissing() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val withOwnDns = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+            DNS = 10.8.0.1
+            Jc = 90
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 10.8.0.0/24
+            PersistentKeepalive = 15
+        """.trimIndent()
+
+        val ultraSettings = AppSettings(
+            dataSaverPreset = DataSaverPreset.ULTRA,
+            dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+            lanBypassEnabled = true,
+        )
+        val runtimeWithOwn = PerdeConfigCodec.buildCustomRuntimeConf(
+            CustomProfile("c4", "Private", withOwnDns, 1L),
+            ultraSettings,
+        )
+        assertTrue(runtimeWithOwn.contains("DNS = 10.8.0.1"))
+        assertTrue(runtimeWithOwn.contains("Jc = 90"))
+        assertTrue(runtimeWithOwn.contains("PersistentKeepalive = 15"))
+
+        val withoutDns = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+        val runtimeWithoutDns = PerdeConfigCodec.buildCustomRuntimeConf(
+            CustomProfile("c5", "NoDns", withoutDns, 1L),
+            AppSettings(dataSaverPreset = DataSaverPreset.LIGHT, dnsPreset = DnsPreset.CLOUDFLARE_FAST),
+        )
+        assertTrue(runtimeWithoutDns.contains("DNS = 94.140.14.14, 94.140.15.15"))
+    }
 }

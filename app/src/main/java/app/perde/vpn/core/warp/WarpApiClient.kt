@@ -2,6 +2,7 @@ package app.perde.vpn.core.warp
 
 import app.perde.vpn.core.tunnel.TraceResult
 import app.perde.vpn.core.tunnel.WarpIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -123,6 +124,8 @@ class WarpApiClient(
                             throw IOException("Cloudflare WARP kaydı başarısız (HTTP ${response.code})")
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastError = e
                 }
@@ -180,6 +183,8 @@ class WarpApiClient(
                     }
                     lastError = IOException("Trace HTTP ${response.code}")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
             }

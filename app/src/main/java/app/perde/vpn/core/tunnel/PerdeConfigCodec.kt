@@ -15,7 +15,7 @@ object PerdeConfigCodec {
         dpiPreset: DpiPreset,
         settings: AppSettings,
     ): String {
-        val dns = settings.resolveDnsServers().joinToString(", ")
+        val dns = settings.effectiveDnsServers().joinToString(", ")
         val allowedIps = if (settings.lanBypassEnabled) {
             CidrSubtractor.fullTunnelWithLanBypass().joinToString(", ")
         } else {
@@ -27,6 +27,7 @@ object PerdeConfigCodec {
             dpiPreset = dpiPreset,
             dnsLine = dns,
             allowedIpsLine = allowedIps,
+            keepaliveSec = settings.dataSaverPreset.keepaliveSec,
         )
     }
 
@@ -43,6 +44,7 @@ object PerdeConfigCodec {
             dpiPreset = dpiPreset,
             dnsLine = dns,
             allowedIpsLine = "0.0.0.0/0, ::/0",
+            keepaliveSec = WARP_KEEPALIVE,
         )
     }
 
@@ -52,6 +54,7 @@ object PerdeConfigCodec {
         dpiPreset: DpiPreset,
         dnsLine: String,
         allowedIpsLine: String,
+        keepaliveSec: Int = WARP_KEEPALIVE,
     ): String {
         val v4 = normalizeAddress(identity.ipv4Address, "/32")
         val v6 = normalizeAddress(identity.ipv6Address, "/128")
@@ -81,7 +84,9 @@ object PerdeConfigCodec {
             appendLine("PublicKey = ${identity.peerPublicKey}")
             appendLine("Endpoint = $endpoint")
             appendLine("AllowedIPs = $allowedIpsLine")
-            appendLine("PersistentKeepalive = $WARP_KEEPALIVE")
+            if (keepaliveSec > 0) {
+                appendLine("PersistentKeepalive = $keepaliveSec")
+            }
         }.trimEnd()
     }
 
@@ -91,7 +96,7 @@ object PerdeConfigCodec {
     ): String {
         val lines = profile.rawConf.lines()
         val hasInterfaceDns = hasKeyInSection(lines, "interface", "dns")
-        val effectiveDnsIps = extractInterfaceDnsIps(lines).ifEmpty { settings.resolveDnsServers() }
+        val effectiveDnsIps = extractInterfaceDnsIps(lines).ifEmpty { settings.effectiveDnsServers() }
         val output = mutableListOf<String>()
         var currentSection = ""
         var injectedDns = false
@@ -100,7 +105,7 @@ object PerdeConfigCodec {
             val trimmed = rawLine.trim()
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
                 if (currentSection == "interface" && !hasInterfaceDns && !injectedDns) {
-                    output += "DNS = ${settings.resolveDnsServers().joinToString(", ")}"
+                    output += "DNS = ${settings.effectiveDnsServers().joinToString(", ")}"
                     injectedDns = true
                 }
                 currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
@@ -123,7 +128,7 @@ object PerdeConfigCodec {
         }
 
         if (currentSection == "interface" && !hasInterfaceDns && !injectedDns) {
-            output += "DNS = ${settings.resolveDnsServers().joinToString(", ")}"
+            output += "DNS = ${settings.effectiveDnsServers().joinToString(", ")}"
         }
         return output.joinToString("\n")
     }

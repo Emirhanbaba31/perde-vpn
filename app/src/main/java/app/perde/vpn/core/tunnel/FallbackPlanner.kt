@@ -28,22 +28,27 @@ object FallbackPlanner {
         preferredPreset: DpiPreset,
         remembered: WorkingEndpointRecord?,
         maxAttempts: Int = 6,
+        maxDpiPreset: DpiPreset = DpiPreset.AGGRESSIVE,
     ): List<FallbackCandidate> {
         val result = LinkedHashSet<FallbackCandidate>()
+        val effectivePreferred = preferredPreset.cappedAt(maxDpiPreset)
 
-        // 1. Always try the remembered working combination for this network first.
+        // 1. Always try the remembered working combination for this network first (capped by data saver).
         if (remembered != null && remembered.endpoint.isNotBlank()) {
-            result += FallbackCandidate(remembered.endpoint, remembered.preset)
+            result += FallbackCandidate(remembered.endpoint, remembered.preset.cappedAt(maxDpiPreset))
         }
 
-        // 2. Try primary endpoints with user's preferred DPI preset.
+        // 2. Try primary endpoints with user's effective DPI preset.
         for (ep in curatedEndpoints.take(3)) {
             if (result.size >= maxAttempts) break
-            result += FallbackCandidate(ep, preferredPreset)
+            result += FallbackCandidate(ep, effectivePreferred)
         }
 
-        // 3. Escalate DPI preset across distinct endpoints/ports to break through strict carrier DPI.
-        val escalationOrder = buildEscalationOrder(preferredPreset)
+        // 3. Escalate DPI preset across distinct endpoints/ports up to maxDpiPreset.
+        val escalationOrder = buildEscalationOrder(effectivePreferred)
+            .map { it.cappedAt(maxDpiPreset) }
+            .distinct()
+            .filter { it != effectivePreferred }
         var epIdx = 1
         for (preset in escalationOrder) {
             for (offset in 0 until 2) {
@@ -54,10 +59,11 @@ object FallbackPlanner {
             epIdx += 2
         }
 
-        // 4. Fill any remaining slots with alternative IP-literal endpoints.
+        // 4. Fill any remaining slots with alternative IP-literal endpoints under the cap.
+        val fillPreset = DpiPreset.AGGRESSIVE.cappedAt(maxDpiPreset)
         for (ep in curatedEndpoints) {
             if (result.size >= maxAttempts) break
-            result += FallbackCandidate(ep, DpiPreset.AGGRESSIVE)
+            result += FallbackCandidate(ep, fillPreset)
         }
 
         return result.take(maxAttempts)

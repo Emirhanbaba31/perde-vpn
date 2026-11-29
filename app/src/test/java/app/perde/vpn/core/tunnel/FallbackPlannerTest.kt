@@ -46,4 +46,47 @@ class FallbackPlannerTest {
         )
         assertEquals("Plan should not contain duplicate candidates", plan.size, plan.toSet().size)
     }
+
+    @Test
+    fun planRespectsMaxDpiPresetCapAndStillFillsSixUniqueIpFirstAttempts() {
+        val remembered = WorkingEndpointRecord(
+            endpoint = "188.114.97.1:2408",
+            preset = DpiPreset.AGGRESSIVE,
+            lastSuccessEpochMs = 1000L,
+        )
+        val plan = FallbackPlanner.planAttempts(
+            preferredPreset = DpiPreset.AGGRESSIVE,
+            remembered = remembered,
+            maxAttempts = 6,
+            maxDpiPreset = DpiPreset.LIGHT,
+        )
+
+        assertEquals(6, plan.size)
+        assertEquals(plan.size, plan.toSet().size)
+        assertEquals("188.114.97.1:2408", plan.first().endpoint)
+        assertEquals(DpiPreset.LIGHT, plan.first().preset)
+        assertTrue(
+            "No candidate may exceed maxDpiPreset=LIGHT",
+            plan.all { it.preset.ordinal <= DpiPreset.LIGHT.ordinal },
+        )
+        assertTrue(
+            "All 6 attempts should be IPv4 literals before hostname fallback",
+            plan.none { it.endpoint.contains("cloudflareclient.com") },
+        )
+    }
+
+    @Test
+    fun planWithBalancedCapEscalatesToBalancedButNeverAggressive() {
+        val plan = FallbackPlanner.planAttempts(
+            preferredPreset = DpiPreset.LIGHT,
+            remembered = null,
+            maxAttempts = 6,
+            maxDpiPreset = DpiPreset.BALANCED,
+        )
+
+        assertEquals(6, plan.size)
+        assertEquals(plan.size, plan.toSet().size)
+        assertTrue(plan.any { it.preset == DpiPreset.BALANCED })
+        assertTrue(plan.none { it.preset == DpiPreset.AGGRESSIVE })
+    }
 }

@@ -21,20 +21,24 @@ class AmneziaGoBackendAdapter(
     private val tunnels = ConcurrentHashMap<String, SimpleTunnel>()
 
     private class SimpleTunnel(private val tunnelName: String) : Tunnel {
+        @Volatile
+        var metered: Boolean = false
+
         override fun getName(): String = tunnelName
         override fun onStateChange(newState: Tunnel.State) = Unit
         override fun isIpv4ResolutionPreferred(): Boolean = true
-        override fun isMetered(): Boolean = false
+        override fun isMetered(): Boolean = metered
     }
 
     private fun tunnelFor(name: String): SimpleTunnel {
         return tunnels.computeIfAbsent(name) { SimpleTunnel(it) }
     }
 
-    override suspend fun setUp(name: String, config: Config) = withContext(Dispatchers.IO) {
+    override suspend fun setUp(name: String, config: Config, isMetered: Boolean) = withContext(Dispatchers.IO) {
         // AbstractBackend.setState(UP, newConfig) atomically swaps active configs under tunnelLock
         // without dropping to DOWN first (avoiding cleartext leak & background startService traps).
         val tunnel = tunnelFor(name)
+        tunnel.metered = isMetered
         goBackend.setState(tunnel, Tunnel.State.UP, config)
         Unit
     }
