@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
 import app.perde.vpn.core.tunnel.CustomProfile
 import app.perde.vpn.core.tunnel.ImportResult
@@ -83,10 +87,23 @@ fun ProfilesScreen(
     onShowMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showPasteDialog by remember { mutableStateOf(false) }
     var qrExportPayload by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     var pcBundleReady by remember { mutableStateOf<List<PcWarpBundleEntry>?>(null) }
     var showRefreshPcConfirm by remember { mutableStateOf(false) }
+    var hasCachedPcExport by remember { mutableStateOf(PcBundleShareHelper.hasCachedExports(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                PcBundleShareHelper.clearStaleCachedExports(context)
+                hasCachedPcExport = PcBundleShareHelper.hasCachedExports(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val openConfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -205,6 +222,7 @@ fun ProfilesScreen(
             item {
                 PcWarpBundleCard(
                     hasPcIdentity = pcWarpIdentity != null,
+                    hasCachedExport = hasCachedPcExport,
                     loading = pcBundleLoading,
                     onCreateAndShare = {
                         onPreparePcBundle { entries ->
@@ -212,6 +230,11 @@ fun ProfilesScreen(
                         }
                     },
                     onRefreshPcIdentity = { showRefreshPcConfirm = true },
+                    onClearCachedExport = {
+                        PcBundleShareHelper.clearCachedExports(context)
+                        hasCachedPcExport = PcBundleShareHelper.hasCachedExports(context)
+                        onShowMessage("Geçici PC .conf dosyaları önbellekten temizlendi.")
+                    },
                 )
             }
 
@@ -277,6 +300,9 @@ fun ProfilesScreen(
             onDismiss = { pcBundleReady = null },
             onShareFiles = {
                 PcBundleShareHelper.shareBundle(context, entries)
+                    .onSuccess {
+                        hasCachedPcExport = PcBundleShareHelper.hasCachedExports(context)
+                    }
                     .onFailure { onShowMessage("Paket paylaşılamadı: ${it.message}") }
             },
         )
@@ -493,9 +519,11 @@ private fun PasteConfDialog(
 @Composable
 private fun PcWarpBundleCard(
     hasPcIdentity: Boolean,
+    hasCachedExport: Boolean,
     loading: Boolean,
     onCreateAndShare: () -> Unit,
     onRefreshPcIdentity: () -> Unit,
+    onClearCachedExport: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -585,6 +613,25 @@ private fun PcWarpBundleCard(
                 }
             }
         }
+        if (hasCachedExport) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onClearCachedExport,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = PerdeColors.AmberConnecting,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Paylaşılan Geçici .conf Dosyalarını Sil",
+                    color = PerdeColors.AmberConnecting,
+                )
+            }
+        }
     }
 }
 
@@ -620,6 +667,20 @@ private fun PcBundleReadyDialog(
                             color = PerdeColors.EmeraldBright,
                         )
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PerdeColors.AmberGlow.copy(alpha = 0.45f))
+                        .border(1.dp, PerdeColors.AmberConnecting.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = "Güvenlik Uyarısı: Bu .conf dosyaları düz metin gizli anahtar (PrivateKey) içerir. Yalnızca Quick Share veya USB kullan; aktarım bitince geçici dosyaları sil.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PerdeColors.AmberConnecting,
+                    )
                 }
                 Text(
                     text = "1. PC'ye resmi imzalı AmneziaWG for Windows'u kur.\n" +

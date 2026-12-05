@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
@@ -113,10 +114,19 @@ fun SettingsScreen(
 
         // Section 1: Tunnel & Routing
         SettingsSectionCard(title = "TÜNEL VE YÖNLENDİRME") {
+            val appRoutingSubtitle = if (settings.appSplitMode == AppSplitMode.INCLUDE) {
+                if (settings.includedPackages.isEmpty()) {
+                    "Yalnızca Seçililer modu • Henüz seçim yok (tüm cihaz tünelde)"
+                } else {
+                    "Yalnızca seçilen ${settings.includedPackages.size} uygulama VPN tünelinden geçer"
+                }
+            } else {
+                "Banka, e-Devlet veya oyunları tünel dışında bırak (${settings.excludedPackages.size} seçili)"
+            }
             SettingsRow(
                 icon = Icons.Rounded.Apps,
-                title = "Hariç Tutulan Uygulamalar",
-                subtitle = "Banka, e-Devlet veya oyunları tünel dışında bırak (${settings.excludedPackages.size} seçili)",
+                title = "Uygulama Yönlendirme",
+                subtitle = appRoutingSubtitle,
                 onClick = onOpenExcludedApps,
             )
             SectionDivider()

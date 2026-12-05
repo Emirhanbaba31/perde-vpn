@@ -40,11 +40,33 @@ object PcBundleShareHelper {
         )
     }
 
+    /** Returns true if any temporary exported `.conf` files currently exist in app cache. */
+    fun hasCachedExports(context: Context): Boolean {
+        val exportDir = File(context.cacheDir, EXPORT_SUBDIR)
+        return exportDir.exists() && (exportDir.listFiles()?.isNotEmpty() == true)
+    }
+
     /** Removes any previously exported temporary `.conf` files from app cache. */
     fun clearCachedExports(context: Context) {
         runCatching {
             clearExportDir(File(context.cacheDir, EXPORT_SUBDIR))
         }
+    }
+
+    /** Removes exported `.conf` files older than [maxAgeMs] so active async shares are not cut off. */
+    fun clearStaleCachedExports(context: Context, maxAgeMs: Long = 10 * 60_000L): Boolean {
+        val exportDir = File(context.cacheDir, EXPORT_SUBDIR)
+        if (!exportDir.exists()) return false
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        var deletedAny = false
+        exportDir.listFiles()?.forEach { file ->
+            if (file.lastModified() <= cutoff) {
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    deletedAny = true
+                }
+            }
+        }
+        return deletedAny
     }
 
     private fun clearExportDir(dir: File) {

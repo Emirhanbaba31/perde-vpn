@@ -92,6 +92,12 @@ data class WorkingEndpointRecord(
 )
 
 @Serializable
+enum class AppSplitMode {
+    EXCLUDE,
+    INCLUDE,
+}
+
+@Serializable
 data class AppSettings(
     val activeProfileId: String = BUILTIN_WARP_ID,
     val dpiPreset: DpiPreset = DpiPreset.BALANCED,
@@ -99,7 +105,9 @@ data class AppSettings(
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE_FAST,
     val customDns: String = "",
     val lanBypassEnabled: Boolean = true,
+    val appSplitMode: AppSplitMode = AppSplitMode.EXCLUDE,
     val excludedPackages: Set<String> = emptySet(),
+    val includedPackages: Set<String> = emptySet(),
 ) {
     fun resolveDnsServers(): List<String> {
         if (dnsPreset != DnsPreset.CUSTOM) return dnsPreset.servers

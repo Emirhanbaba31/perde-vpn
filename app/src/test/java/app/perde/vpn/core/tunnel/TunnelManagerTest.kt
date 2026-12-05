@@ -491,7 +491,7 @@ class TunnelManagerTest {
                 dataSaverPreset = DataSaverPreset.BALANCED,
             )
         }
-        val backend = FakeBackend(workingEndpoints = emptySet())
+        val backend = FakeBackend(workingEndpoints = setOf("198.51.100.10:51820"))
         val api = FakeWarpApi()
         val manager = TunnelManager(
             store = store,
@@ -717,5 +717,162 @@ class TunnelManagerTest {
         assertTrue(renewedPc.privateKey != originalPc.privateKey)
         assertEquals(renewedPc, store.getPcWarpIdentity())
         assertEquals(phoneId, store.getWarpIdentity())
+    }
+
+    @Test
+    fun customProfileWithKeepaliveFailsAndTearsDownWhenPeerUnresponsive() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val customConf = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.99:51820
+            AllowedIPs = 10.8.0.0/24
+            PersistentKeepalive = 25
+        """.trimIndent()
+        store.upsertCustomProfile(CustomProfile("c-dead", "DeadOffice", customConf, 1L))
+        store.updateSettings { it.copy(activeProfileId = "c-dead") }
+
+        val backend = FakeBackend(workingEndpoints = emptySet())
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertTrue("Unresponsive custom peer must report Error, got ${manager.state.value.status}", manager.state.value.status is TunnelStatus.Error)
+        assertEquals("Failed custom peer must tear down tunnel", 1, backend.setDownCalls)
+        assertEquals("Keepalive custom config should not trigger trace probe", 0, api.traceCalls)
+    }
+
+    @Test
+    fun customFullTunnelProfileWithoutKeepaliveProbesAndFailsWhenUnresponsive() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val customConf = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.99:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+        store.upsertCustomProfile(CustomProfile("c-dead-full", "DeadFull", customConf, 1L))
+        store.updateSettings { it.copy(activeProfileId = "c-dead-full") }
+
+        val backend = FakeBackend(workingEndpoints = emptySet())
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertTrue(manager.state.value.status is TunnelStatus.Error)
+        assertEquals(1, backend.setDownCalls)
+    }
+
+    @Test
+    fun repeatedNetworkCapabilitiesForSamePendingNetworkDoNotResetStallCheck() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 100L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val startsBefore = backend.startedEndpoints.size
+
+        // Simulate stalled tunnel after switching to cellular, while RSSI signal changes fire every 40ms.
+        backend.fakeHandshakeEpochMs = 1L
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        testScheduler.advanceTimeBy(40L)
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        testScheduler.advanceTimeBy(40L)
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        testScheduler.advanceTimeBy(40L)
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        advanceUntilIdle()
+
+        assertTrue(
+            "Repeated events for the same pending network must not cancel the stall recovery timer",
+            backend.startedEndpoints.size > startsBefore,
+        )
+    }
+
+    @Test
+    fun applyWarpPlusLicenseUpgradesIdentityAndReconnectsUnderMutex() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val startsBefore = backend.startedEndpoints.size
+
+        val res = manager.applyWarpPlusLicense("AAAA-BBBB-CCCC")
+        advanceUntilIdle()
+
+        assertTrue(res.isSuccess)
+        assertEquals("AAAA-BBBB-CCCC", store.getWarpIdentity()?.licenseKey)
+        assertEquals(true, store.getWarpIdentity()?.warpPlus)
+        assertTrue(
+            "Applying WARP+ license while connected should reconnect cleanly",
+            backend.startedEndpoints.size > startsBefore,
+        )
     }
 }

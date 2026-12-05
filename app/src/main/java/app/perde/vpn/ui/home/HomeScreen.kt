@@ -3,7 +3,9 @@ package app.perde.vpn.ui.home
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,6 +79,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
@@ -96,6 +101,8 @@ fun HomeScreen(
     onSampleLiveStats: () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
     onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
+    onLowerDataSaverAndRetry: () -> Unit,
+    onTryAggressiveDpiAndRetry: () -> Unit,
     onSelectDnsPreset: (DnsPreset, String) -> Unit,
     onOpenExcludedApps: () -> Unit,
     onOpenProfiles: () -> Unit,
@@ -347,8 +354,21 @@ fun HomeScreen(
                 ErrorBanner(
                     message = status.message,
                     suggestImport = status.suggestImportFallback,
+                    canLowerDataSaver = tunnelState.isBuiltinWarp &&
+                        settings.dataSaverPreset.maxDpiPreset < DpiPreset.AGGRESSIVE,
+                    canTryAggressiveDpi = tunnelState.isBuiltinWarp &&
+                        settings.dpiPreset != DpiPreset.AGGRESSIVE &&
+                        settings.dataSaverPreset.maxDpiPreset >= DpiPreset.AGGRESSIVE,
+                    showAlwaysOnWarning = tunnelState.isAlwaysOn != true,
                     onRetry = onConnect,
+                    onLowerDataSaver = onLowerDataSaverAndRetry,
+                    onTryAggressiveDpi = onTryAggressiveDpiAndRetry,
                     onOpenProfiles = onOpenProfiles,
+                    onOpenVpnSettings = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                        }
+                    },
                 )
             }
 
@@ -429,11 +449,17 @@ fun HomeScreen(
                     enabled = tunnelState.isBuiltinWarp,
                     onClick = { if (tunnelState.isBuiltinWarp) showDnsDialog = true },
                 )
+                val splitLabel = if (settings.appSplitMode == AppSplitMode.INCLUDE) "Yalnızca" else "Hariç"
+                val splitValue = if (settings.appSplitMode == AppSplitMode.INCLUDE) {
+                    if (settings.includedPackages.isEmpty()) "Tümü" else "${settings.includedPackages.size} uyg."
+                } else {
+                    "${settings.excludedPackages.size} uyg."
+                }
                 QuickChipCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Rounded.Apps,
-                    label = "Hariç",
-                    value = "${settings.excludedPackages.size} uyg.",
+                    label = splitLabel,
+                    value = splitValue,
                     enabled = true,
                     onClick = onOpenExcludedApps,
                 )
@@ -685,12 +711,19 @@ private fun QuickChipCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ErrorBanner(
     message: String,
     suggestImport: Boolean,
+    canLowerDataSaver: Boolean,
+    canTryAggressiveDpi: Boolean,
+    showAlwaysOnWarning: Boolean,
     onRetry: () -> Unit,
+    onLowerDataSaver: () -> Unit,
+    onTryAggressiveDpi: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onOpenVpnSettings: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -714,17 +747,43 @@ private fun ErrorBanner(
                 color = PerdeColors.TextPrimary,
             )
         }
+        if (showAlwaysOnWarning) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Her Zaman Açık VPN kapalıysa bağlantı kurulamadığında cihaz trafiği şifresiz akabilir.",
+                style = MaterialTheme.typography.labelSmall,
+                color = PerdeColors.AmberConnecting,
+            )
+        }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(containerColor = PerdeColors.EmeraldPrimary),
             ) {
                 Text("Tekrar Dene", color = PerdeColors.ObsidianCanvas)
             }
+            if (canLowerDataSaver) {
+                OutlinedButton(onClick = onLowerDataSaver) {
+                    Text("Veri Tasarrufunu Düşür", color = PerdeColors.EmeraldBright)
+                }
+            }
+            if (canTryAggressiveDpi) {
+                OutlinedButton(onClick = onTryAggressiveDpi) {
+                    Text("Agresif DPI Dene", color = PerdeColors.EmeraldBright)
+                }
+            }
             if (suggestImport) {
                 OutlinedButton(onClick = onOpenProfiles) {
                     Text(".conf İçe Aktar", color = PerdeColors.TextPrimary)
+                }
+            }
+            if (showAlwaysOnWarning) {
+                OutlinedButton(onClick = onOpenVpnSettings) {
+                    Text("VPN Ayarları", color = PerdeColors.AmberConnecting)
                 }
             }
         }

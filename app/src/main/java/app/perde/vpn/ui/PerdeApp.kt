@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.perde.vpn.core.tunnel.DataSaverPreset
+import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.ui.home.HomeScreen
 import app.perde.vpn.ui.profiles.ProfilesScreen
 import app.perde.vpn.ui.settings.ExcludedAppsScreen
@@ -74,7 +76,7 @@ fun PerdeApp(
         }
     }
 
-    if (subScreen != SubScreen.NONE) {
+    if (subScreen == SubScreen.LOGS) {
         BackHandler { subScreen = SubScreen.NONE }
     }
 
@@ -137,13 +139,16 @@ fun PerdeApp(
             when (subScreen) {
                 SubScreen.EXCLUDED_APPS -> ExcludedAppsScreen(
                     viewModel = viewModel,
+                    appSplitMode = settings.appSplitMode,
                     excludedPackages = settings.excludedPackages,
+                    includedPackages = settings.includedPackages,
                     onBack = { subScreen = SubScreen.NONE },
                 )
 
                 SubScreen.LOGS -> LogsScreen(
                     logs = logs,
                     onClear = { viewModel.clearLogs() },
+                    onShowMessage = { viewModel.showMessage(it) },
                     onBack = { subScreen = SubScreen.NONE },
                 )
 
@@ -158,6 +163,12 @@ fun PerdeApp(
                         onSampleLiveStats = { viewModel.sampleLiveStats() },
                         onSelectDpiPreset = { viewModel.updateDpiPreset(it) },
                         onSelectDataSaverPreset = { viewModel.updateDataSaverPreset(it) },
+                        onLowerDataSaverAndRetry = {
+                            viewModel.updateDataSaverPreset(DataSaverPreset.LIGHT, reconnectAlways = true)
+                        },
+                        onTryAggressiveDpiAndRetry = {
+                            viewModel.updateDpiPreset(DpiPreset.AGGRESSIVE, reconnectAlways = true)
+                        },
                         onSelectDnsPreset = { preset, custom -> viewModel.updateDns(preset, custom) },
                         onOpenExcludedApps = { subScreen = SubScreen.EXCLUDED_APPS },
                         onOpenProfiles = { selectedTab = MainTab.PROFILES },

@@ -155,12 +155,39 @@ object PerdeConfigCodec {
         }
     }
 
+    fun isCustomConfFullTunnel(rawConf: String): Boolean {
+        var currentSection = ""
+        for (line in rawConf.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+            } else if (currentSection == "peer" && trimmed.contains("=")) {
+                val key = trimmed.substringBefore("=").trim()
+                if (key.equals("AllowedIPs", ignoreCase = true)) {
+                    val tokens = trimmed.substringAfter("=")
+                        .split(",")
+                        .map { it.trim() }
+                    if (tokens.any { it == "0.0.0.0/0" || it == "::/0" }) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     fun parseToAwgConfig(
         confText: String,
         excludedPackages: Set<String>,
         selfPackageName: String = "app.perde.vpn",
+        appSplitMode: AppSplitMode = AppSplitMode.EXCLUDE,
+        includedPackages: Set<String> = emptySet(),
     ): Config {
         val safeExcluded = excludedPackages
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != selfPackageName }
+            .toSortedSet()
+        val safeIncluded = includedPackages
             .map { it.trim() }
             .filter { it.isNotEmpty() && it != selfPackageName }
             .toSortedSet()
@@ -169,14 +196,52 @@ object PerdeConfigCodec {
         val hasIncludedApps = hasKeyInSection(lines, "interface", "includedapplications")
         val hasExistingExcluded = hasKeyInSection(lines, "interface", "excludedapplications")
 
-        val finalConf = if (hasIncludedApps) {
-            confText
-        } else if (safeExcluded.isEmpty() && !hasExistingExcluded) {
-            confText
-        } else {
-            injectExcludedApplications(lines, safeExcluded, selfPackageName)
+        val finalConf = when {
+            hasIncludedApps -> confText
+            appSplitMode == AppSplitMode.INCLUDE && safeIncluded.isNotEmpty() && !hasExistingExcluded -> {
+                // Keep selfPackageName inside IncludedApplications so in-tunnel trace verification
+                // continues to traverse the VPN while protected /reg sockets still bypass Lockdown.
+                injectIncludedApplications(lines, (safeIncluded + selfPackageName).toSortedSet())
+            }
+            appSplitMode == AppSplitMode.INCLUDE -> {
+                // Empty include list falls back to full-device tunnel while still stripping selfPackageName.
+                if (hasExistingExcluded) {
+                    injectExcludedApplications(lines, emptySet(), selfPackageName)
+                } else {
+                    confText
+                }
+            }
+            safeExcluded.isEmpty() && !hasExistingExcluded -> confText
+            else -> injectExcludedApplications(lines, safeExcluded, selfPackageName)
         }
         return Config.parse(BufferedReader(StringReader(finalConf)))
+    }
+
+    private fun injectIncludedApplications(
+        lines: List<String>,
+        included: Set<String>,
+    ): String {
+        val out = mutableListOf<String>()
+        var currentSection = ""
+        var injected = false
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                if (currentSection == "interface" && !injected && included.isNotEmpty()) {
+                    out += "IncludedApplications = ${included.joinToString(", ")}"
+                    injected = true
+                }
+                currentSection = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+                out += line
+                continue
+            }
+            out += line
+        }
+        if (currentSection == "interface" && !injected && included.isNotEmpty()) {
+            out += "IncludedApplications = ${included.joinToString(", ")}"
+        }
+        return out.joinToString("\n")
     }
 
     private fun injectExcludedApplications(

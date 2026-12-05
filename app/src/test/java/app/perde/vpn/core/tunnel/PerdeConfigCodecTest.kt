@@ -316,4 +316,66 @@ class PerdeConfigCodecTest {
         )
         assertTrue(runtimeWithoutDns.contains("DNS = 94.140.14.14, 94.140.15.15"))
     }
+
+    @Test
+    fun includeModeInjectsIncludedApplicationsWithSelfPackageForTraceVerification() {
+        val identity = sampleWarpIdentity()
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.BALANCED,
+            settings = AppSettings(lanBypassEnabled = false),
+        )
+        val parsed = PerdeConfigCodec.parseToAwgConfig(
+            confText = conf,
+            excludedPackages = setOf("com.bank.tr"),
+            selfPackageName = "app.perde.vpn",
+            appSplitMode = AppSplitMode.INCLUDE,
+            includedPackages = setOf("com.android.chrome"),
+        )
+
+        assertEquals(setOf("app.perde.vpn", "com.android.chrome"), parsed.`interface`.includedApplications)
+        assertTrue(parsed.`interface`.excludedApplications.isEmpty())
+    }
+
+    @Test
+    fun includeModeWithEmptySelectionFallsBackToFullDeviceTunnel() {
+        val identity = sampleWarpIdentity()
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = DpiPreset.BALANCED,
+            settings = AppSettings(lanBypassEnabled = false),
+        )
+        val parsed = PerdeConfigCodec.parseToAwgConfig(
+            confText = conf,
+            excludedPackages = setOf("com.bank.tr"),
+            selfPackageName = "app.perde.vpn",
+            appSplitMode = AppSplitMode.INCLUDE,
+            includedPackages = emptySet(),
+        )
+
+        assertTrue(parsed.`interface`.includedApplications.isEmpty())
+        assertTrue(parsed.`interface`.excludedApplications.isEmpty())
+    }
+
+    @Test
+    fun isCustomConfFullTunnelDetectsFullVsSplitRoute() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val fullConf = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.8.0.2/24
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.10:51820
+            AllowedIPs = 0.0.0.0/0, ::/0
+        """.trimIndent()
+        val splitConf = fullConf.replace("0.0.0.0/0, ::/0", "10.8.0.0/24")
+
+        assertTrue(PerdeConfigCodec.isCustomConfFullTunnel(fullConf))
+        assertFalse(PerdeConfigCodec.isCustomConfFullTunnel(splitConf))
+    }
 }

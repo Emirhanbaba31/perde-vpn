@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.perde.vpn.AppContainer
 import app.perde.vpn.core.tunnel.AppSettings
+import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
 import app.perde.vpn.core.tunnel.CustomProfile
 import app.perde.vpn.core.tunnel.DataSaverPreset
@@ -100,19 +101,22 @@ class PerdeViewModel(
         }
     }
 
-    fun updateDpiPreset(preset: DpiPreset) {
+    fun updateDpiPreset(preset: DpiPreset, reconnectAlways: Boolean = false) {
         viewModelScope.launch {
             container.repository.updateSettings { it.copy(dpiPreset = preset) }
-            if (tunnelState.value.status is TunnelStatus.Connected && tunnelState.value.isBuiltinWarp) {
+            val shouldReconnect = reconnectAlways ||
+                (tunnelState.value.status is TunnelStatus.Connected && tunnelState.value.isBuiltinWarp)
+            if (shouldReconnect) {
                 container.tunnelManager.connect()
             }
         }
     }
 
-    fun updateDataSaverPreset(preset: DataSaverPreset) {
+    fun updateDataSaverPreset(preset: DataSaverPreset, reconnectAlways: Boolean = false) {
         viewModelScope.launch {
             container.repository.updateSettings { it.copy(dataSaverPreset = preset) }
-            if (tunnelState.value.status is TunnelStatus.Connected) {
+            val shouldReconnect = reconnectAlways || tunnelState.value.status is TunnelStatus.Connected
+            if (shouldReconnect) {
                 container.tunnelManager.connect()
             }
         }
@@ -138,6 +142,12 @@ class PerdeViewModel(
         }
     }
 
+    fun setAppSplitMode(mode: AppSplitMode) {
+        viewModelScope.launch {
+            container.repository.updateSettings { it.copy(appSplitMode = mode) }
+        }
+    }
+
     fun toggleExcludedApp(packageName: String, selfPackageName: String) {
         if (packageName == selfPackageName) return
         viewModelScope.launch {
@@ -149,6 +159,26 @@ class PerdeViewModel(
                 next.remove(selfPackageName)
                 current.copy(excludedPackages = next)
             }
+        }
+    }
+
+    fun toggleIncludedApp(packageName: String, selfPackageName: String) {
+        if (packageName == selfPackageName) return
+        viewModelScope.launch {
+            container.repository.updateSettings { current ->
+                val next = current.includedPackages.toMutableSet()
+                if (!next.add(packageName)) {
+                    next.remove(packageName)
+                }
+                next.remove(selfPackageName)
+                current.copy(includedPackages = next)
+            }
+        }
+    }
+
+    fun applyAppSplitChangesIfConnected() {
+        if (tunnelState.value.status is TunnelStatus.Connected) {
+            container.tunnelManager.connect()
         }
     }
 

@@ -42,13 +42,15 @@
    - `app/proguard-rules.pro` keeps `AbstractBackend.vpnService` for R8 reflection (`isAlwaysOn`, `isLockdownEnabled`, `protectSocket`).
    - Zero analytics/telemetry, zero location permission, zero camera permission, no continuous idle animations.
 
-## Current State (Android v1.2.0 — 2026-12-03)
-- **Android (`:app`):** `v1.2.0` complete — includes 5-tier Data Saver mode (`v1.1.0`) and **PC için WARP Paketi** (`v1.2.0`): dedicated Keystore-sealed PC WARP identity (isolated from phone identity to prevent Cloudflare peer-bouncing) + 3-profile Turkey-DPI-resilient full-tunnel `.conf` bundle shared via AndroidX `FileProvider` for official signed **AmneziaWG for Windows** (zero unsigned Windows executables).
+## Current State (Android v1.3.0 — 2026-12-05)
+- **Android (`:app`):** `v1.3.0` complete — builds on 5-tier Data Saver (`v1.1.0`) and **PC için WARP Paketi** (`v1.2.0`) with:
+  - **Hardening (R1–R5):** Lockdown/DNS-poisoning IPv4 fallback DNS (`FallbackWarpDns` + `directIpRegClient` on `WarpApiClient`), deterministic active underlying network tracking + capability-churn deduplication (`NetworkFingerprintProvider` + `TunnelManager`), custom `.conf` handshake verification (`connectCustomProfile`), `opMutex`-guarded `applyWarpPlusLicense` with reconnect, Always-On warning + Android VPN Settings shortcut on Error card, and IPv6 WARP literal fallback (`[2606:4700:d0::a29f:c001]:2408`) reserved in the 6th attempt slot.
+  - **UX & Packaging:** ABI splits (`arm64-v8a` ~18 MB + `armeabi-v7a` + `universal` ~58 MB), optional gitignored `keystore.properties` release signing support, 1-tap ErrorBanner recovery buttons, redacted `"Günlüğü Paylaş"`, `AppSplitMode` (Exclude vs Include-Only keeping `app.perde.vpn` inside the tunnel for truthful trace verification), and PC export `PrivateKey` warning + manual/stale cache cleanup.
 - **PC Architecture Decision (Joint Antigravity + Claude Opus 5.5 3-round security audit):** Option A1 adopted (experimental `:desktop` module removed) to eliminate unsigned elevated JVM/service/reboot-lockout risks on Windows.
 - **Verification:** Run `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
 
 ## Likely Next-Session Tasks (After User Tests on Phone)
-1. **Real-device Turkish ISP/carrier tuning:** If handshakes stall on Turkcell / Turk Telekom / Vodafone, inspect **Bağlantı Günlüğü** logs and tune `FallbackPlanner.curatedEndpoints` ports (`2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942, 943, 945, 946, 955, 968, 987, 988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 1843, 2371, 2506, 3138, 3476, 3581, 3854, 4177, 4198, 4233, 5279, 5956, 7103, 7152, 7156, 7281, 7559, 8319, 8742, 8854, 8886`) or `DpiPreset` `Jc/Jmin/Jmax` values.
-2. **Release APK optimization:** Add ABI splits (`arm64-v8a` reduces APK from ~58 MB to ~18 MB) + local release signing keystore (outside git).
+1. **Real-device Turkish ISP/carrier tuning:** If handshakes stall on Turkcell / Turk Telekom / Vodafone, inspect **Bağlantı Günlüğü** (now shareable with 1 tap) and tune `FallbackPlanner.curatedEndpoints` ports or `DpiPreset` `Jc/Jmin/Jmax` values.
+2. **Production release keystore (optional):** Generate a local `.jks` outside git + `keystore.properties` and test R8-minified `:app:assembleRelease` on a physical device to confirm `proguard-rules.pro` `vpnService` keep rule at runtime.
 3. **Optional Play Store readiness:** Replace `QUERY_ALL_PACKAGES` with `<queries>` launcher intent and switch `foregroundServiceType` from `specialUse` to `systemExempted` if publishing publicly.
 4. **Repo visibility:** User may ask to switch `Emirhanbaba31/perde-vpn` from public to private (`gh repo edit Emirhanbaba31/perde-vpn --visibility private`) after downloading the APK.

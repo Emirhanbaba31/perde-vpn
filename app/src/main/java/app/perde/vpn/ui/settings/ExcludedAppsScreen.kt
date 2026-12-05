@@ -1,5 +1,6 @@
 package app.perde.vpn.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,16 +41,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.ui.PerdeViewModel
 import app.perde.vpn.ui.theme.PerdeColors
 
 @Composable
 fun ExcludedAppsScreen(
     viewModel: PerdeViewModel,
+    appSplitMode: AppSplitMode,
     excludedPackages: Set<String>,
+    includedPackages: Set<String>,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -58,17 +63,29 @@ fun ExcludedAppsScreen(
     var query by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
 
+    val initialSnapshot = remember { Triple(appSplitMode, excludedPackages, includedPackages) }
+    val exitScreen = {
+        val changed = Triple(appSplitMode, excludedPackages, includedPackages) != initialSnapshot
+        if (changed) {
+            viewModel.applyAppSplitChangesIfConnected()
+        }
+        onBack()
+    }
+    BackHandler(onBack = exitScreen)
+
+    val activeSelection = if (appSplitMode == AppSplitMode.INCLUDE) includedPackages else excludedPackages
+
     LaunchedEffect(Unit) {
         viewModel.loadInstalledApps(context)
     }
 
-    val filtered = remember(apps, query, showSystemApps, excludedPackages) {
+    val filtered = remember(apps, query, showSystemApps, activeSelection) {
         val q = query.trim().lowercase()
         apps.filter { app ->
-            (showSystemApps || !app.isSystemApp || excludedPackages.contains(app.packageName)) &&
+            (showSystemApps || !app.isSystemApp || activeSelection.contains(app.packageName)) &&
                 (q.isEmpty() || app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q))
         }.sortedWith(
-            compareByDescending<app.perde.vpn.ui.InstalledAppItem> { excludedPackages.contains(it.packageName) }
+            compareByDescending<app.perde.vpn.ui.InstalledAppItem> { activeSelection.contains(it.packageName) }
                 .thenBy { it.label.lowercase() },
         )
     }
@@ -79,7 +96,7 @@ fun ExcludedAppsScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = exitScreen) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Geri",
@@ -88,17 +105,51 @@ fun ExcludedAppsScreen(
             }
             Column {
                 Text(
-                    text = "Hariç Tutulan Uygulamalar",
+                    text = "Uygulama Yönlendirme",
                     style = MaterialTheme.typography.titleMedium,
                     color = PerdeColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Seçilenler doğrudan internetten çıkar (${excludedPackages.size} seçili)",
+                    text = if (appSplitMode == AppSplitMode.INCLUDE) {
+                        if (includedPackages.isEmpty()) {
+                            "En az 1 uygulama seçilene kadar tüm cihaz tünelden geçer"
+                        } else {
+                            "Yalnızca seçilenler VPN tünelinden geçer (${includedPackages.size} seçili)"
+                        }
+                    } else {
+                        "Seçilenler doğrudan internetten çıkar (${excludedPackages.size} seçili)"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = PerdeColors.TextSecondary,
                 )
             }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Mode switcher: Exclude vs Include-only
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(PerdeColors.SurfaceCard)
+                .border(1.dp, PerdeColors.HairlineBorder, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SplitModePill(
+                modifier = Modifier.weight(1f),
+                label = "Hariç Tut",
+                selected = appSplitMode == AppSplitMode.EXCLUDE,
+                onClick = { viewModel.setAppSplitMode(AppSplitMode.EXCLUDE) },
+            )
+            SplitModePill(
+                modifier = Modifier.weight(1f),
+                label = "Yalnızca Seçililer",
+                selected = appSplitMode == AppSplitMode.INCLUDE,
+                onClick = { viewModel.setAppSplitMode(AppSplitMode.INCLUDE) },
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -148,7 +199,14 @@ fun ExcludedAppsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(filtered, key = { it.packageName }) { app ->
-                    val checked = excludedPackages.contains(app.packageName)
+                    val checked = activeSelection.contains(app.packageName)
+                    val onToggle = {
+                        if (appSplitMode == AppSplitMode.INCLUDE) {
+                            viewModel.toggleIncludedApp(app.packageName, context.packageName)
+                        } else {
+                            viewModel.toggleExcludedApp(app.packageName, context.packageName)
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -159,9 +217,7 @@ fun ExcludedAppsScreen(
                                 if (checked) PerdeColors.EmeraldPrimary.copy(alpha = 0.55f) else PerdeColors.HairlineBorder,
                                 RoundedCornerShape(12.dp),
                             )
-                            .clickable {
-                                viewModel.toggleExcludedApp(app.packageName, context.packageName)
-                            }
+                            .clickable(onClick = onToggle)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -184,9 +240,7 @@ fun ExcludedAppsScreen(
                         Spacer(Modifier.width(8.dp))
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = {
-                                viewModel.toggleExcludedApp(app.packageName, context.packageName)
-                            },
+                            onCheckedChange = { onToggle() },
                             colors = CheckboxDefaults.colors(
                                 checkedColor = PerdeColors.EmeraldPrimary,
                                 checkmarkColor = PerdeColors.ObsidianCanvas,
@@ -196,5 +250,30 @@ fun ExcludedAppsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SplitModePill(
+    modifier: Modifier = Modifier,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) PerdeColors.EmeraldPrimary else PerdeColors.SurfaceCard)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) PerdeColors.ObsidianCanvas else PerdeColors.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
     }
 }

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,6 +23,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
+import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -59,6 +61,28 @@ private class ProtectedSocketFactory(
     ): Socket = delegate.createSocket(address, port, localAddress, localPort).also { protector(it) }
 }
 
+internal class FallbackWarpDns(
+    private val systemDns: Dns = Dns.SYSTEM,
+    private val fallbackIps: Map<String, List<String>> = DEFAULT_FALLBACK_IPS,
+    private val skipSystemDns: Boolean = false,
+) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        if (!skipSystemDns) {
+            val primary = runCatching { systemDns.lookup(hostname) }.getOrNull()
+            if (!primary.isNullOrEmpty()) return primary
+        }
+        val literals = fallbackIps[hostname.lowercase()]
+            ?: throw UnknownHostException("Unable to resolve host $hostname")
+        return literals.map { InetAddress.getByName(it) }
+    }
+
+    companion object {
+        val DEFAULT_FALLBACK_IPS: Map<String, List<String>> = mapOf(
+            "api.cloudflareclient.com" to listOf("162.159.143.174", "172.66.3.170"),
+        )
+    }
+}
+
 class WarpApiClient(
     socketProtector: ((Socket) -> Boolean)? = null,
     baseClient: OkHttpClient = OkHttpClient.Builder()
@@ -68,14 +92,27 @@ class WarpApiClient(
         .build(),
 ) : WarpApi {
 
-    // Registration/account client can protect sockets when Android Always-On + Lockdown is active.
-    private val regClient: OkHttpClient = if (socketProtector != null) {
-        baseClient.newBuilder()
-            .socketFactory(ProtectedSocketFactory(socketProtector))
-            .build()
-    } else {
-        baseClient
-    }
+    // Registration/account client protects sockets under Always-On + Lockdown and falls back
+    // to known Cloudflare API IPv4 literals when pre-tunnel system DNS is blocked.
+    private val regClient: OkHttpClient = baseClient.newBuilder()
+        .apply {
+            if (socketProtector != null) {
+                socketFactory(ProtectedSocketFactory(socketProtector))
+            }
+            dns(FallbackWarpDns())
+        }
+        .build()
+
+    // Secondary registration client bypasses system DNS completely in case ISP DNS poisoning
+    // returns a spoofed IP that fails TLS verification (HTTPS SNI + cert check stays enforced).
+    private val directIpRegClient: OkHttpClient = baseClient.newBuilder()
+        .apply {
+            if (socketProtector != null) {
+                socketFactory(ProtectedSocketFactory(socketProtector))
+            }
+            dns(FallbackWarpDns(skipSystemDns = true))
+        }
+        .build()
 
     // Trace client intentionally uses unprotected default sockets so verification MUST traverse the VPN tunnel.
     private val traceClient: OkHttpClient = baseClient.newBuilder()
@@ -109,7 +146,7 @@ class WarpApiClient(
                     .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                     .build()
                 try {
-                    regClient.newCall(request).awaitResponse().use { response ->
+                    executeRegRequestWithDnsFallback(request).use { response ->
                         val body = response.body.string()
                         if (response.isSuccessful) {
                             return@withContext WarpParsers.parseRegistrationResponse(
@@ -149,7 +186,7 @@ class WarpApiClient(
                 .put(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            regClient.newCall(request).awaitResponse().use { response ->
+            executeRegRequestWithDnsFallback(request).use { response ->
                 val body = response.body.string()
                 if (!response.isSuccessful) {
                     throw IOException("WARP+ lisans doğrulaması başarısız (HTTP ${response.code})")
@@ -163,6 +200,22 @@ class WarpApiClient(
                 )
             }
         }
+
+    private suspend fun executeRegRequestWithDnsFallback(request: Request): Response {
+        return try {
+            regClient.newCall(request).awaitResponse()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (primaryError: IOException) {
+            try {
+                directIpRegClient.newCall(request).awaitResponse()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                throw primaryError
+            }
+        }
+    }
 
     override suspend fun fetchTrace(): TraceResult = withContext(Dispatchers.IO) {
         var lastError: Exception? = null

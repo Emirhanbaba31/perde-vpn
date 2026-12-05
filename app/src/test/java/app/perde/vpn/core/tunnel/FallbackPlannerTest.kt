@@ -89,4 +89,17 @@ class FallbackPlannerTest {
         assertTrue(plan.any { it.preset == DpiPreset.BALANCED })
         assertTrue(plan.none { it.preset == DpiPreset.AGGRESSIVE })
     }
+
+    @Test
+    fun planReservesFinalSlotForIpv6LiteralWithinSixAttempts() {
+        val plan = FallbackPlanner.planAttempts(
+            preferredPreset = DpiPreset.BALANCED,
+            remembered = null,
+            maxAttempts = 6,
+        )
+
+        assertEquals(6, plan.size)
+        assertEquals(FallbackPlanner.IPV6_FALLBACK_ENDPOINT, plan.last().endpoint)
+        assertTrue(plan.dropLast(1).none { it.endpoint == FallbackPlanner.IPV6_FALLBACK_ENDPOINT })
+    }
 }

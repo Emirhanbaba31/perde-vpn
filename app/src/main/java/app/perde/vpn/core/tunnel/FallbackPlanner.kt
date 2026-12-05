@@ -7,7 +7,9 @@ data class FallbackCandidate(
 
 object FallbackPlanner {
 
-    // IPv4 literals first so reconnects & cold-start Always-On work even under Android Lockdown Mode
+    const val IPV6_FALLBACK_ENDPOINT = "[2606:4700:d0::a29f:c001]:2408"
+
+    // IP literals first so reconnects & cold-start Always-On work even under Android Lockdown Mode
     // where pre-tunnel DNS resolution is blocked; hostname sits last as final fallback.
     val curatedEndpoints: List<String> = listOf(
         "162.159.192.1:2408",
@@ -21,6 +23,7 @@ object FallbackPlanner {
         "188.114.97.1:2408",
         "188.114.98.1:2408",
         "188.114.99.1:2408",
+        IPV6_FALLBACK_ENDPOINT,
         "engage.cloudflareclient.com:2408",
     )
 
@@ -32,38 +35,45 @@ object FallbackPlanner {
     ): List<FallbackCandidate> {
         val result = LinkedHashSet<FallbackCandidate>()
         val effectivePreferred = preferredPreset.cappedAt(maxDpiPreset)
+        val reserveIpv6Slot = maxAttempts >= 6 && remembered?.endpoint != IPV6_FALLBACK_ENDPOINT
+        val ipv4Budget = if (reserveIpv6Slot) maxAttempts - 1 else maxAttempts
 
         // 1. Always try the remembered working combination for this network first (capped by data saver).
         if (remembered != null && remembered.endpoint.isNotBlank()) {
             result += FallbackCandidate(remembered.endpoint, remembered.preset.cappedAt(maxDpiPreset))
         }
 
-        // 2. Try primary endpoints with user's effective DPI preset.
+        // 2. Try primary IPv4 endpoints with user's effective DPI preset.
         for (ep in curatedEndpoints.take(3)) {
-            if (result.size >= maxAttempts) break
+            if (result.size >= ipv4Budget) break
             result += FallbackCandidate(ep, effectivePreferred)
         }
 
-        // 3. Escalate DPI preset across distinct endpoints/ports up to maxDpiPreset.
+        // 3. Escalate DPI preset across distinct IPv4 endpoints/ports up to maxDpiPreset.
         val escalationOrder = buildEscalationOrder(effectivePreferred)
             .map { it.cappedAt(maxDpiPreset) }
             .distinct()
             .filter { it != effectivePreferred }
+        val ipv4Endpoints = curatedEndpoints.filter { it != IPV6_FALLBACK_ENDPOINT }
         var epIdx = 1
         for (preset in escalationOrder) {
             for (offset in 0 until 2) {
-                if (result.size >= maxAttempts) break
-                val endpoint = curatedEndpoints[(epIdx + offset) % curatedEndpoints.size]
+                if (result.size >= ipv4Budget) break
+                val endpoint = ipv4Endpoints[(epIdx + offset) % ipv4Endpoints.size]
                 result += FallbackCandidate(endpoint, preset)
             }
             epIdx += 2
         }
 
-        // 4. Fill any remaining slots with alternative IP-literal endpoints under the cap.
+        // 4. Fill remaining IPv4 slots, then append the IPv6 literal fallback as the final attempt
+        // so IPv4-UDP-throttled mobile networks still get an IPv6 attempt without growing latency.
         val fillPreset = DpiPreset.AGGRESSIVE.cappedAt(maxDpiPreset)
-        for (ep in curatedEndpoints) {
-            if (result.size >= maxAttempts) break
+        for (ep in ipv4Endpoints) {
+            if (result.size >= ipv4Budget) break
             result += FallbackCandidate(ep, fillPreset)
+        }
+        if (reserveIpv6Slot && result.size < maxAttempts) {
+            result += FallbackCandidate(IPV6_FALLBACK_ENDPOINT, fillPreset)
         }
 
         return result.take(maxAttempts)

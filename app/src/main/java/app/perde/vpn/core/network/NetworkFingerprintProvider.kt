@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.telephony.TelephonyManager
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 
 class NetworkFingerprintProvider(
     context: Context,
@@ -28,9 +29,24 @@ class NetworkFingerprintProvider(
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
 
+        // Seed with the current active underlying key so initial callback floods and
+        // RSSI/signal-strength capability churn on the same network never fire spurious changes.
+        val lastEmittedKey = AtomicReference(currentNetworkKey())
+        fun emitIfActiveKeyChanged() {
+            val activeKey = currentNetworkKey()
+            val previous = lastEmittedKey.getAndSet(activeKey)
+            if (previous != activeKey) {
+                onChanged(activeKey)
+            }
+        }
+
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                onChanged(computeKeyForNetwork(network))
+                emitIfActiveKeyChanged()
+            }
+
+            override fun onLost(network: Network) {
+                emitIfActiveKeyChanged()
             }
 
             override fun onCapabilitiesChanged(
@@ -38,7 +54,7 @@ class NetworkFingerprintProvider(
                 networkCapabilities: NetworkCapabilities,
             ) {
                 if (!networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    onChanged(computeKeyForNetwork(network))
+                    emitIfActiveKeyChanged()
                 }
             }
         }
@@ -57,13 +73,29 @@ class NetworkFingerprintProvider(
                 return active
             }
         }
+        // When the VPN itself is the system activeNetwork, pick the best underlying non-VPN network
+        // deterministically (prefer validated Ethernet > Wi-Fi > Cellular) so background cellular
+        // never overrides an active Wi-Fi connection.
         @Suppress("DEPRECATION")
-        return connectivityManager.allNetworks.firstOrNull { net ->
-            val caps = connectivityManager.getNetworkCapabilities(net)
-            caps != null &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        }
+        return connectivityManager.allNetworks
+            .mapNotNull { net ->
+                val caps = connectivityManager.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                ) {
+                    return@mapNotNull null
+                }
+                val validatedScore = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 10 else 0
+                val transportScore = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                    else -> 0
+                }
+                net to (validatedScore + transportScore)
+            }
+            .maxByOrNull { it.second }
+            ?.first
     }
 
     private fun computeKeyForNetwork(network: Network): String {
