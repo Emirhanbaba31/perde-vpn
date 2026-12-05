@@ -15,6 +15,8 @@ import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.FallbackPlanner
 import app.perde.vpn.core.tunnel.ImportResult
+import app.perde.vpn.core.tunnel.PcWarpBundleBuilder
+import app.perde.vpn.core.tunnel.PcWarpBundleEntry
 import app.perde.vpn.core.tunnel.PerdeConfigCodec
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
@@ -53,6 +55,13 @@ class PerdeViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = null,
     )
+    val pcWarpIdentity: StateFlow<WarpIdentity?> = container.repository.pcWarpIdentityFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = null,
+    )
+    private val _pcBundleLoading = MutableStateFlow(false)
+    val pcBundleLoading: StateFlow<Boolean> = _pcBundleLoading.asStateFlow()
     val customProfiles: StateFlow<List<CustomProfile>> = container.repository.customProfilesFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -225,6 +234,54 @@ class PerdeViewModel(
                 _snackbarMessages.tryEmit(
                     "Yenilenemedi (eski kimlik korundu): ${res.exceptionOrNull()?.message ?: "Hata"}",
                 )
+            }
+        }
+    }
+
+    fun preparePcWarpBundle(onReady: (List<PcWarpBundleEntry>) -> Unit) {
+        if (_pcBundleLoading.value) return
+        viewModelScope.launch {
+            _pcBundleLoading.value = true
+            try {
+                val res = container.tunnelManager.getOrCreatePcWarpIdentity()
+                val pcId = res.getOrNull()
+                if (pcId == null) {
+                    _snackbarMessages.tryEmit(
+                        "PC WARP kimliği alınamadı: ${res.exceptionOrNull()?.message ?: "Bağlantını kontrol et."}",
+                    )
+                    return@launch
+                }
+                val connected = tunnelState.value.status as? TunnelStatus.Connected
+                val preferredEndpoint = connected?.activeEndpoint?.takeIf { it.contains(":") }
+                    ?: networkMemory.value.values.maxByOrNull { it.lastSuccessEpochMs }?.endpoint
+                val bundle = PcWarpBundleBuilder.buildThreeProfileBundle(
+                    pcIdentity = pcId,
+                    preferredEndpoint = preferredEndpoint,
+                    dnsServers = settings.value.effectiveDnsServers(),
+                )
+                onReady(bundle)
+            } finally {
+                _pcBundleLoading.value = false
+            }
+        }
+    }
+
+    fun refreshPcWarpIdentity() {
+        if (_pcBundleLoading.value) return
+        viewModelScope.launch {
+            _pcBundleLoading.value = true
+            try {
+                _snackbarMessages.tryEmit("PC için yeni WARP kimliği alınıyor...")
+                val res = container.tunnelManager.refreshPcWarpIdentity()
+                if (res.isSuccess) {
+                    _snackbarMessages.tryEmit("PC WARP kimliği yenilendi. Yeni paketi PC'ye aktarabilirsin.")
+                } else {
+                    _snackbarMessages.tryEmit(
+                        "PC kimliği yenilenemedi (eski PC kimliği korundu): ${res.exceptionOrNull()?.message ?: "Hata"}",
+                    )
+                }
+            } finally {
+                _pcBundleLoading.value = false
             }
         }
     }

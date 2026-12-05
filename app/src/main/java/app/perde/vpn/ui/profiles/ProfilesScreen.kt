@@ -24,17 +24,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +61,9 @@ import androidx.compose.ui.unit.dp
 import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
 import app.perde.vpn.core.tunnel.CustomProfile
 import app.perde.vpn.core.tunnel.ImportResult
+import app.perde.vpn.core.tunnel.PcWarpBundleEntry
 import app.perde.vpn.core.tunnel.WarpIdentity
+import app.perde.vpn.service.PcBundleShareHelper
 import app.perde.vpn.service.QrCodeHelper
 import app.perde.vpn.ui.theme.PerdeColors
 
@@ -66,16 +71,22 @@ import app.perde.vpn.ui.theme.PerdeColors
 fun ProfilesScreen(
     activeProfileId: String,
     warpIdentity: WarpIdentity?,
+    pcWarpIdentity: WarpIdentity?,
+    pcBundleLoading: Boolean,
     customProfiles: List<CustomProfile>,
     onSelectProfile: (String) -> Unit,
     onImportConfig: (String, String?) -> ImportResult,
     onDeleteProfile: (String) -> Unit,
     onBuildExportConf: (String) -> Pair<String, String>?,
+    onPreparePcBundle: ((List<PcWarpBundleEntry>) -> Unit) -> Unit,
+    onRefreshPcIdentity: () -> Unit,
     onShowMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var showPasteDialog by remember { mutableStateOf(false) }
-    var qrExportPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var qrExportPayload by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+    var pcBundleReady by remember { mutableStateOf<List<PcWarpBundleEntry>?>(null) }
+    var showRefreshPcConfirm by remember { mutableStateOf(false) }
 
     val openConfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -174,6 +185,7 @@ fun ProfilesScreen(
                         if (exported == null) {
                             onShowMessage("Dışa aktarmak için önce WARP'a bir kez bağlanın.")
                         } else {
+                            onShowMessage("Not: Bu kimlik telefonla ortak; aynı anda iki cihazda kullanma. PC için aşağıdaki PC Paketini kullan.")
                             shareConfText(context, exported.first, exported.second)
                         }
                     },
@@ -182,10 +194,24 @@ fun ProfilesScreen(
                         if (exported == null) {
                             onShowMessage("QR oluşturmak için önce WARP'a bir kez bağlanın.")
                         } else {
-                            qrExportPayload = exported
+                            qrExportPayload = Triple(exported.first, exported.second, true)
                         }
                     },
                     onDelete = null,
+                )
+            }
+
+            // Dedicated Windows PC Bundle Card (Zero-Admin Option A1)
+            item {
+                PcWarpBundleCard(
+                    hasPcIdentity = pcWarpIdentity != null,
+                    loading = pcBundleLoading,
+                    onCreateAndShare = {
+                        onPreparePcBundle { entries ->
+                            pcBundleReady = entries
+                        }
+                    },
+                    onRefreshPcIdentity = { showRefreshPcConfirm = true },
                 )
             }
 
@@ -213,7 +239,9 @@ fun ProfilesScreen(
                         }
                     },
                     onShowQr = {
-                        onBuildExportConf(profile.id)?.let { qrExportPayload = it }
+                        onBuildExportConf(profile.id)?.let { (name, conf) ->
+                            qrExportPayload = Triple(name, conf, false)
+                        }
                     },
                     onDelete = { onDeleteProfile(profile.id) },
                 )
@@ -233,12 +261,55 @@ fun ProfilesScreen(
         )
     }
 
-    qrExportPayload?.let { (fileName, confText) ->
+    qrExportPayload?.let { (fileName, confText, isBuiltinWarpExport) ->
         QrExportDialog(
             title = fileName,
             confText = confText,
+            showSharedPhoneIdentityWarning = isBuiltinWarpExport,
             onDismiss = { qrExportPayload = null },
             onShareText = { shareConfText(context, fileName, confText) },
+        )
+    }
+
+    pcBundleReady?.let { entries ->
+        PcBundleReadyDialog(
+            entries = entries,
+            onDismiss = { pcBundleReady = null },
+            onShareFiles = {
+                PcBundleShareHelper.shareBundle(context, entries)
+                    .onFailure { onShowMessage("Paket paylaşılamadı: ${it.message}") }
+            },
+        )
+    }
+
+    if (showRefreshPcConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRefreshPcConfirm = false },
+            containerColor = PerdeColors.SurfaceCard,
+            title = { Text("PC WARP Kimliğini Yenile", color = PerdeColors.TextPrimary) },
+            text = {
+                Text(
+                    "Yalnızca bilgisayar (PC) paketi için yeni bir WARP anahtar çifti oluşturulur. Telefonunun aktif WARP kimliği ve bağlantısı etkilenmez.",
+                    color = PerdeColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRefreshPcConfirm = false
+                        onRefreshPcIdentity()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PerdeColors.EmeraldPrimary),
+                ) {
+                    Text("Yenile", color = PerdeColors.ObsidianCanvas)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRefreshPcConfirm = false }) {
+                    Text("İptal", color = PerdeColors.TextSecondary)
+                }
+            },
         )
     }
 }
@@ -420,9 +491,166 @@ private fun PasteConfDialog(
 }
 
 @Composable
+private fun PcWarpBundleCard(
+    hasPcIdentity: Boolean,
+    loading: Boolean,
+    onCreateAndShare: () -> Unit,
+    onRefreshPcIdentity: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(PerdeColors.SurfaceCard)
+            .border(1.dp, PerdeColors.HairlineBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(PerdeColors.EmeraldGlow.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Computer,
+                    contentDescription = null,
+                    tint = PerdeColors.EmeraldBright,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "PC için WARP Paketi (En Düşük Risk)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PerdeColors.TextPrimary,
+                )
+                Text(
+                    text = if (hasPcIdentity) {
+                        "Ayrı PC kimliği hazır • Resmi imzalı AmneziaWG for Windows için 3 yedekli profil"
+                    } else {
+                        "Telefon kimliğinden ayrı PC kimliği oluşturur; PC'ye imzasız uygulama kurmadan resmi AmneziaWG ile kullan"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PerdeColors.TextSecondary,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                enabled = !loading,
+                onClick = onCreateAndShare,
+                colors = ButtonDefaults.buttonColors(containerColor = PerdeColors.EmeraldPrimary),
+                modifier = Modifier.weight(1f),
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = PerdeColors.ObsidianCanvas,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hazırlanıyor...", color = PerdeColors.ObsidianCanvas)
+                } else {
+                    Text(
+                        text = if (hasPcIdentity) "3 Profili Paylaş" else "PC Paketi Oluştur",
+                        color = PerdeColors.ObsidianCanvas,
+                    )
+                }
+            }
+            if (hasPcIdentity) {
+                OutlinedButton(
+                    enabled = !loading,
+                    onClick = onRefreshPcIdentity,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "PC Kimliğini Yenile",
+                        tint = PerdeColors.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Yenile", color = PerdeColors.TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PcBundleReadyDialog(
+    entries: List<PcWarpBundleEntry>,
+    onDismiss: () -> Unit,
+    onShareFiles: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PerdeColors.SurfaceCard,
+        title = { Text("PC WARP Paketi Hazır (3 Profil)", color = PerdeColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Telefon kimliğinden tamamen ayrı bir PC kimliğiyle 3 farklı yol üretildi:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PerdeColors.TextSecondary,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PerdeColors.SurfaceElevated)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    entries.forEach { e ->
+                        Text(
+                            text = "• ${e.fileName} (${e.endpoint})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PerdeColors.EmeraldBright,
+                        )
+                    }
+                }
+                Text(
+                    text = "1. PC'ye resmi imzalı AmneziaWG for Windows'u kur.\n" +
+                        "2. Dosyaları Quick Share veya USB ile aktar (WhatsApp, e-posta veya bulut kullanma).\n" +
+                        "3. AmneziaWG'de 3 .conf dosyasını içe aktar, sonra İndirilenler'deki .conf dosyalarını sil.\n" +
+                        "4. Perde-1 10 sn içinde bağlanmazsa Perde-2 veya Perde-3'ü aç (aynı anda sadece 1 tünel açık olsun).\n" +
+                        "5. Tam tünel (0.0.0.0/0) sayesinde Windows Kill Switch ve DNS koruması otomatik açık; bağlıyken yerel yazıcı/NAS erişimi kapalı olur.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PerdeColors.TextPrimary,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onShareFiles,
+                colors = ButtonDefaults.buttonColors(containerColor = PerdeColors.EmeraldPrimary),
+            ) {
+                Text("Dosyaları Paylaş", color = PerdeColors.ObsidianCanvas)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Kapat", color = PerdeColors.TextSecondary) }
+        },
+    )
+}
+
+@Composable
 private fun QrExportDialog(
     title: String,
     confText: String,
+    showSharedPhoneIdentityWarning: Boolean,
     onDismiss: () -> Unit,
     onShareText: () -> Unit,
 ) {
@@ -451,9 +679,13 @@ private fun QrExportDialog(
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Bilgisayar veya başka bir telefonda AmneziaWG / WireGuard ile tarayabilirsin.",
+                        text = if (showSharedPhoneIdentityWarning) {
+                            "Uyarı: Bu kimlik telefonla ortaktır; aynı anda iki cihazda kullanma. Bilgisayar için 'PC için WARP Paketi'ni kullan."
+                        } else {
+                            "Başka bir cihazda AmneziaWG / WireGuard ile tarayabilirsin."
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = PerdeColors.TextSecondary,
+                        color = if (showSharedPhoneIdentityWarning) PerdeColors.AmberConnecting else PerdeColors.TextSecondary,
                     )
                 } else {
                     Text(

@@ -40,6 +40,7 @@ class TunnelManager(
     private val selfPackageName: String = "app.perde.vpn",
 ) {
     private val opMutex = Mutex()
+    private val pcIdentityMutex = Mutex()
     private var activeConnectJob: Job? = null
     private var networkChangeJob: Job? = null
     private var networkObserverHandle: AutoCloseable? = null
@@ -220,6 +221,44 @@ class TunnelManager(
             }
         }.onFailure { err ->
             logStore.log("WARP", "Kimlik yenileme başarısız (eski kimlik korundu): ${err.message}")
+        }
+    }
+
+    suspend fun getOrCreatePcWarpIdentity(): Result<WarpIdentity> = withContext(ioDispatcher) {
+        pcIdentityMutex.withLock {
+            runCatching {
+                store.getPcWarpIdentity()?.let { return@runCatching it }
+                logStore.log("PC_BUNDLE", "PC için ayrı anonim Cloudflare WARP kimliği oluşturuluyor...")
+                val kp = KeyPair()
+                val fresh = warpApi.register(
+                    publicKey = kp.publicKey.toBase64(),
+                    privateKey = kp.privateKey.toBase64(),
+                )
+                store.savePcWarpIdentity(fresh)
+                logStore.log("PC_BUNDLE", "PC WARP kimliği telefon kimliğinden ayrı olarak kaydedildi.")
+                fresh
+            }.onFailure { err ->
+                logStore.log("PC_BUNDLE", "PC WARP kimliği oluşturulamadı: ${err.message}")
+            }
+        }
+    }
+
+    suspend fun refreshPcWarpIdentity(): Result<WarpIdentity> = withContext(ioDispatcher) {
+        pcIdentityMutex.withLock {
+            runCatching {
+                logStore.log("PC_BUNDLE", "PC için yeni WARP kimliği oluşturuluyor...")
+                val kp = KeyPair()
+                // Register BEFORE replacing old PC identity so failure never loses the existing PC key.
+                val fresh = warpApi.register(
+                    publicKey = kp.publicKey.toBase64(),
+                    privateKey = kp.privateKey.toBase64(),
+                )
+                store.savePcWarpIdentity(fresh)
+                logStore.log("PC_BUNDLE", "Yeni PC WARP kimliği güvenle kaydedildi (telefon kimliği değişmedi).")
+                fresh
+            }.onFailure { err ->
+                logStore.log("PC_BUNDLE", "PC kimliği yenilenemedi (eski PC kimliği korundu): ${err.message}")
+            }
         }
     }
 

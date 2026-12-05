@@ -25,6 +25,7 @@ private val Context.perdeDataStore by preferencesDataStore(name = "perde_prefs_v
 interface PerdeStore {
     val settingsFlow: Flow<AppSettings>
     val warpIdentityFlow: Flow<WarpIdentity?>
+    val pcWarpIdentityFlow: Flow<WarpIdentity?>
     val customProfilesFlow: Flow<List<CustomProfile>>
     val networkMemoryFlow: Flow<Map<String, WorkingEndpointRecord>>
 
@@ -34,6 +35,10 @@ interface PerdeStore {
     suspend fun getWarpIdentity(): WarpIdentity?
     suspend fun saveWarpIdentity(identity: WarpIdentity)
     suspend fun clearWarpIdentity()
+
+    suspend fun getPcWarpIdentity(): WarpIdentity?
+    suspend fun savePcWarpIdentity(identity: WarpIdentity)
+    suspend fun clearPcWarpIdentity()
 
     suspend fun getCustomProfiles(): List<CustomProfile>
     suspend fun upsertCustomProfile(profile: CustomProfile)
@@ -67,7 +72,11 @@ class PerdeRepository(
     }
 
     override val warpIdentityFlow: Flow<WarpIdentity?> = context.perdeDataStore.data.map { prefs ->
-        decodeWarpIdentity(prefs)
+        decodeIdentityByKey(prefs, KEY_WARP_IDENTITY_ENC)
+    }
+
+    override val pcWarpIdentityFlow: Flow<WarpIdentity?> = context.perdeDataStore.data.map { prefs ->
+        decodeIdentityByKey(prefs, KEY_PC_WARP_IDENTITY_ENC)
     }
 
     override val customProfilesFlow: Flow<List<CustomProfile>> = context.perdeDataStore.data.map { prefs ->
@@ -102,6 +111,22 @@ class PerdeRepository(
     override suspend fun clearWarpIdentity() {
         context.perdeDataStore.edit { prefs ->
             prefs.remove(KEY_WARP_IDENTITY_ENC)
+        }
+    }
+
+    override suspend fun getPcWarpIdentity(): WarpIdentity? = pcWarpIdentityFlow.first()
+
+    override suspend fun savePcWarpIdentity(identity: WarpIdentity) {
+        val raw = json.encodeToString(WarpIdentity.serializer(), identity)
+        val encrypted = cryptoBox.encrypt(raw)
+        context.perdeDataStore.edit { prefs ->
+            prefs[KEY_PC_WARP_IDENTITY_ENC] = encrypted
+        }
+    }
+
+    override suspend fun clearPcWarpIdentity() {
+        context.perdeDataStore.edit { prefs ->
+            prefs.remove(KEY_PC_WARP_IDENTITY_ENC)
         }
     }
 
@@ -167,8 +192,11 @@ class PerdeRepository(
             .getOrDefault(AppSettings())
     }
 
-    private fun decodeWarpIdentity(prefs: Preferences): WarpIdentity? {
-        val enc = prefs[KEY_WARP_IDENTITY_ENC] ?: return null
+    private fun decodeIdentityByKey(
+        prefs: Preferences,
+        key: Preferences.Key<String>,
+    ): WarpIdentity? {
+        val enc = prefs[key] ?: return null
         return runCatching {
             val decrypted = cryptoBox.decrypt(enc)
             json.decodeFromString(WarpIdentity.serializer(), decrypted)
@@ -211,6 +239,7 @@ class PerdeRepository(
     companion object {
         private val KEY_SETTINGS = stringPreferencesKey("settings_json")
         private val KEY_WARP_IDENTITY_ENC = stringPreferencesKey("warp_identity_enc")
+        private val KEY_PC_WARP_IDENTITY_ENC = stringPreferencesKey("pc_warp_identity_enc")
         private val KEY_CUSTOM_PROFILES_ENC = stringPreferencesKey("custom_profiles_enc")
         private val KEY_NETWORK_MEMORY = stringPreferencesKey("network_memory_json")
     }

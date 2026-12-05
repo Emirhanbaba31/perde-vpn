@@ -2,6 +2,7 @@ package app.perde.vpn
 
 import android.app.Application
 import app.perde.vpn.service.NotificationHelper
+import app.perde.vpn.service.PcBundleShareHelper
 import app.perde.vpn.service.PerdeTileService
 
 class PerdeApplication : Application() {
@@ -11,6 +12,7 @@ class PerdeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PcBundleShareHelper.clearCachedExports(this)
         val notificationHelper = NotificationHelper(this)
         container = AppContainer(
             appContext = this,

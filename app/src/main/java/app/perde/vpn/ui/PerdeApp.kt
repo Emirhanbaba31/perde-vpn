@@ -62,6 +62,8 @@ fun PerdeApp(
     val tunnelState by viewModel.tunnelState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val warpIdentity by viewModel.warpIdentity.collectAsStateWithLifecycle()
+    val pcWarpIdentity by viewModel.pcWarpIdentity.collectAsStateWithLifecycle()
+    val pcBundleLoading by viewModel.pcBundleLoading.collectAsStateWithLifecycle()
     val customProfiles by viewModel.customProfiles.collectAsStateWithLifecycle()
     val networkMemory by viewModel.networkMemory.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
@@ -165,11 +167,15 @@ fun PerdeApp(
                     MainTab.PROFILES -> ProfilesScreen(
                         activeProfileId = settings.activeProfileId,
                         warpIdentity = warpIdentity,
+                        pcWarpIdentity = pcWarpIdentity,
+                        pcBundleLoading = pcBundleLoading,
                         customProfiles = customProfiles,
                         onSelectProfile = { viewModel.selectProfile(it) },
                         onImportConfig = { raw, name -> viewModel.importConfig(raw, name) },
                         onDeleteProfile = { viewModel.deleteCustomProfile(it) },
                         onBuildExportConf = { viewModel.buildExportConfForProfile(it) },
+                        onPreparePcBundle = { onReady -> viewModel.preparePcWarpBundle(onReady) },
+                        onRefreshPcIdentity = { viewModel.refreshPcWarpIdentity() },
                         onShowMessage = { viewModel.showMessage(it) },
                     )
 

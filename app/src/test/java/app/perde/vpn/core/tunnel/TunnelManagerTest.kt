@@ -24,11 +24,13 @@ class TunnelManagerTest {
     private class InMemoryPerdeStore : PerdeStore {
         private val settings = MutableStateFlow(AppSettings())
         private val identity = MutableStateFlow<WarpIdentity?>(null)
+        private val pcIdentity = MutableStateFlow<WarpIdentity?>(null)
         private val profiles = MutableStateFlow<List<CustomProfile>>(emptyList())
         private val memory = MutableStateFlow<Map<String, WorkingEndpointRecord>>(emptyMap())
 
         override val settingsFlow: Flow<AppSettings> = settings
         override val warpIdentityFlow: Flow<WarpIdentity?> = identity
+        override val pcWarpIdentityFlow: Flow<WarpIdentity?> = pcIdentity
         override val customProfilesFlow: Flow<List<CustomProfile>> = profiles
         override val networkMemoryFlow: Flow<Map<String, WorkingEndpointRecord>> = memory
 
@@ -44,6 +46,15 @@ class TunnelManagerTest {
 
         override suspend fun clearWarpIdentity() {
             identity.value = null
+        }
+
+        override suspend fun getPcWarpIdentity(): WarpIdentity? = pcIdentity.value
+        override suspend fun savePcWarpIdentity(identity: WarpIdentity) {
+            pcIdentity.value = identity
+        }
+
+        override suspend fun clearPcWarpIdentity() {
+            pcIdentity.value = null
         }
 
         override suspend fun getCustomProfiles(): List<CustomProfile> = profiles.value
@@ -626,5 +637,85 @@ class TunnelManagerTest {
             "ULTRA should auto-recover when outbound TX grows without RX/handshake progress",
             backend.startedEndpoints.size > startsBefore,
         )
+    }
+
+    @Test
+    fun pcWarpIdentityIsIsolatedFromPhoneIdentityAndReusedAcrossExports() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val phoneId = store.getWarpIdentity()
+        assertNotNull(phoneId)
+        assertNull(store.getPcWarpIdentity())
+
+        val firstPc = manager.getOrCreatePcWarpIdentity().getOrThrow()
+        assertEquals(phoneId, store.getWarpIdentity())
+        assertTrue(
+            "PC WARP identity must use a separate keypair from the phone identity",
+            firstPc.privateKey != phoneId!!.privateKey,
+        )
+
+        val regCountAfterFirst = api.registerCalls
+        val secondPc = manager.getOrCreatePcWarpIdentity().getOrThrow()
+        assertEquals(firstPc, secondPc)
+        assertEquals("Existing PC identity should be reused without re-registering", regCountAfterFirst, api.registerCalls)
+
+        // Refreshing phone identity must NEVER overwrite PC identity.
+        manager.refreshWarpIdentity().getOrThrow()
+        assertEquals(firstPc, store.getPcWarpIdentity())
+        assertTrue(store.getWarpIdentity()!!.privateKey != phoneId.privateKey)
+    }
+
+    @Test
+    fun refreshPcWarpIdentityPreservesExistingPcIdentityOnFailureAndNeverTouchesPhoneIdentity() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:1" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        val phoneId = store.getWarpIdentity()!!
+        val originalPc = manager.getOrCreatePcWarpIdentity().getOrThrow()
+
+        // Failing refresh keeps existing PC identity intact
+        api.failRegister = true
+        val failed = manager.refreshPcWarpIdentity()
+        assertTrue(failed.isFailure)
+        assertEquals(originalPc, store.getPcWarpIdentity())
+        assertEquals(phoneId, store.getWarpIdentity())
+
+        // Succeeding refresh replaces ONLY PC identity
+        api.failRegister = false
+        val renewedPc = manager.refreshPcWarpIdentity().getOrThrow()
+        assertTrue(renewedPc.privateKey != originalPc.privateKey)
+        assertEquals(renewedPc, store.getPcWarpIdentity())
+        assertEquals(phoneId, store.getWarpIdentity())
     }
 }
