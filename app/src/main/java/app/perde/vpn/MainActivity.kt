@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
         PerdeViewModel.Factory((application as PerdeApplication).container)
     }
 
-    private var pendingConnectAfterPermission = false
+    private var hasPromptedNotificationPermission = false
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -35,7 +35,6 @@ class MainActivity : ComponentActivity() {
         } else {
             viewModel.showMessage("VPN izni verilmediği için bağlantı kurulamadı.")
         }
-        pendingConnectAfterPermission = false
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -76,7 +75,6 @@ class MainActivity : ComponentActivity() {
     private fun startConnectWithPermissionCheck() {
         val prepareIntent = VpnService.prepare(this)
         if (prepareIntent != null) {
-            pendingConnectAfterPermission = true
             vpnPermissionLauncher.launch(prepareIntent)
         } else {
             requestNotificationPermissionIfNeeded()
@@ -85,12 +83,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
+        if (hasPromptedNotificationPermission) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                hasPromptedNotificationPermission = true
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }

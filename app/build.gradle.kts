@@ -10,7 +10,7 @@ plugins {
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
+        keystorePropsFile.bufferedReader(Charsets.UTF_8).use { load(it) }
     }
 }
 
@@ -21,9 +21,9 @@ android {
     defaultConfig {
         applicationId = "app.perde.vpn"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        targetSdk = 36
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -378,4 +378,62 @@ class PerdeConfigCodecTest {
         assertTrue(PerdeConfigCodec.isCustomConfFullTunnel(fullConf))
         assertFalse(PerdeConfigCodec.isCustomConfFullTunnel(splitConf))
     }
+
+    @Test
+    fun includeModeOverridesExistingExcludedApplicationsInCustomConf() {
+        val kp = KeyPair()
+        val peerKp = KeyPair()
+        val raw = """
+            [Interface]
+            PrivateKey = ${kp.privateKey.toBase64()}
+            Address = 10.66.66.2/32
+            ExcludedApplications = com.bank.tr, app.perde.vpn
+
+            [Peer]
+            PublicKey = ${peerKp.publicKey.toBase64()}
+            Endpoint = 198.51.100.5:51820
+            AllowedIPs = 0.0.0.0/0
+        """.trimIndent()
+
+        var loggedNote: String? = null
+        val parsed = PerdeConfigCodec.parseToAwgConfig(
+            confText = raw,
+            excludedPackages = emptySet(),
+            selfPackageName = "app.perde.vpn",
+            appSplitMode = AppSplitMode.INCLUDE,
+            includedPackages = setOf("com.android.chrome"),
+            onOverrideNote = { loggedNote = it },
+        )
+
+        assertEquals(setOf("app.perde.vpn", "com.android.chrome"), parsed.`interface`.includedApplications)
+        assertTrue(parsed.`interface`.excludedApplications.isEmpty())
+        assertTrue(loggedNote != null)
+    }
+
+    @Test
+    fun speedBoostTurboSets15sKeepaliveWhilePreservingCloudflareLock() {
+        val identity = sampleWarpIdentity()
+        val settings = AppSettings(
+            dpiPreset = DpiPreset.BALANCED,
+            speedBoostPreset = SpeedBoostPreset.TURBO,
+            dnsPreset = DnsPreset.ADGUARD,
+            lanBypassEnabled = false,
+        )
+        val conf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = settings.effectiveTuning().effectivePreferredDpi,
+            settings = settings,
+        )
+
+        assertTrue(conf.contains("PersistentKeepalive = 15"))
+        assertTrue(conf.contains("DNS = 1.1.1.1, 1.0.0.1"))
+        assertTrue(conf.contains("MTU = 1280"))
+        assertTrue(conf.contains("S1 = 0"))
+        assertTrue(conf.contains("S2 = 0"))
+        assertTrue(conf.contains("H1 = 1"))
+        assertTrue(conf.contains("H2 = 2"))
+        assertTrue(conf.contains("H3 = 3"))
+        assertTrue(conf.contains("H4 = 4"))
+    }
 }

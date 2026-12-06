@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -83,6 +84,7 @@ import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
+import app.perde.vpn.core.tunnel.SpeedBoostPreset
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 import app.perde.vpn.core.tunnel.WarpTraceState
@@ -98,9 +100,10 @@ fun HomeScreen(
     onDisconnect: () -> Unit,
     onCancelConnecting: () -> Unit,
     onRefreshVerification: () -> Unit,
-    onSampleLiveStats: () -> Unit,
+    onSampleLiveStats: suspend () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
     onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
+    onSelectSpeedBoostPreset: (SpeedBoostPreset) -> Unit,
     onLowerDataSaverAndRetry: () -> Unit,
     onTryAggressiveDpiAndRetry: () -> Unit,
     onSelectDnsPreset: (DnsPreset, String) -> Unit,
@@ -114,6 +117,7 @@ fun HomeScreen(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDpiDialog by remember { mutableStateOf(false) }
     var showDataSaverDialog by remember { mutableStateOf(false) }
+    var showSpeedBoostDialog by remember { mutableStateOf(false) }
     var showDnsDialog by remember { mutableStateOf(false) }
 
     val status = tunnelState.status
@@ -341,9 +345,15 @@ fun HomeScreen(
 
             is TunnelStatus.Connected -> {
                 val uptimeSec = ((nowMs - status.connectedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                val durationSuffix = if (status.connectDurationMs > 0L) " • ${status.connectDurationMs} ms" else ""
+                val boostSuffix = if (status.activeSpeedBoost != SpeedBoostPreset.OFF) {
+                    " • ${speedBoostPresetLabel(status.activeSpeedBoost)}"
+                } else {
+                    ""
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "${formatDuration(uptimeSec)} • ${status.activeEndpoint}",
+                    text = "${formatDuration(uptimeSec)} • ${status.activeEndpoint}$durationSuffix$boostSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     color = PerdeColors.TextSecondary,
                 )
@@ -400,7 +410,8 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Quick Action Chips Grid (2x2)
+        // Quick Action Chips Grid
+        val tuning = settings.effectiveTuning()
         val effectiveDpi = settings.effectiveDpiPreset()
         val dpiChipValue = when {
             !tunnelState.isBuiltinWarp -> "Özel Profil"
@@ -409,7 +420,8 @@ fun HomeScreen(
         }
         val dnsChipValue = when {
             !tunnelState.isBuiltinWarp -> "Özel Profil"
-            settings.isDnsOverriddenByDataSaver() -> "AdGuard (Tasarruf)"
+            tuning.dnsOverriddenByDataSaver -> "AdGuard (Tasarruf)"
+            tuning.dnsOverriddenBySpeedBoost -> "1.1.1.1 (Hızlandırma)"
             else -> dnsPresetShortLabel(settings.dnsPreset)
         }
         Column(
@@ -422,19 +434,19 @@ fun HomeScreen(
             ) {
                 QuickChipCard(
                     modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Speed,
+                    label = "Hızlandırma",
+                    value = speedBoostPresetLabel(settings.speedBoostPreset),
+                    enabled = true,
+                    onClick = { showSpeedBoostDialog = true },
+                )
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
                     icon = Icons.Rounded.DataSaverOn,
                     label = "Veri Tasarrufu",
                     value = dataSaverPresetLabel(settings.dataSaverPreset),
                     enabled = true,
                     onClick = { showDataSaverDialog = true },
-                )
-                QuickChipCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.Bolt,
-                    label = "DPI Modu",
-                    value = dpiChipValue,
-                    enabled = tunnelState.isBuiltinWarp,
-                    onClick = { if (tunnelState.isBuiltinWarp) showDpiDialog = true },
                 )
             }
             Row(
@@ -443,30 +455,50 @@ fun HomeScreen(
             ) {
                 QuickChipCard(
                     modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Bolt,
+                    label = "DPI Modu",
+                    value = dpiChipValue,
+                    enabled = tunnelState.isBuiltinWarp,
+                    onClick = { if (tunnelState.isBuiltinWarp) showDpiDialog = true },
+                )
+                QuickChipCard(
+                    modifier = Modifier.weight(1f),
                     icon = Icons.Rounded.Dns,
                     label = "DNS",
                     value = dnsChipValue,
                     enabled = tunnelState.isBuiltinWarp,
                     onClick = { if (tunnelState.isBuiltinWarp) showDnsDialog = true },
                 )
-                val splitLabel = if (settings.appSplitMode == AppSplitMode.INCLUDE) "Yalnızca" else "Hariç"
-                val splitValue = if (settings.appSplitMode == AppSplitMode.INCLUDE) {
-                    if (settings.includedPackages.isEmpty()) "Tümü" else "${settings.includedPackages.size} uyg."
-                } else {
-                    "${settings.excludedPackages.size} uyg."
-                }
-                QuickChipCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Rounded.Apps,
-                    label = splitLabel,
-                    value = splitValue,
-                    enabled = true,
-                    onClick = onOpenExcludedApps,
-                )
             }
+            val splitLabel = if (settings.appSplitMode == AppSplitMode.INCLUDE) "Yalnızca Seçililer" else "Hariç Tutulanlar"
+            val splitValue = if (settings.appSplitMode == AppSplitMode.INCLUDE) {
+                if (settings.includedPackages.isEmpty()) "Tüm uygulamalar" else "${settings.includedPackages.size} uygulama tünelde"
+            } else {
+                "${settings.excludedPackages.size} uygulama hariç"
+            }
+            QuickChipCard(
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Rounded.Apps,
+                label = splitLabel,
+                value = splitValue,
+                enabled = true,
+                onClick = onOpenExcludedApps,
+            )
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showSpeedBoostDialog) {
+        SpeedBoostPickerDialog(
+            current = settings.speedBoostPreset,
+            dataSaverActive = settings.dataSaverPreset != DataSaverPreset.OFF,
+            onDismiss = { showSpeedBoostDialog = false },
+            onSelect = {
+                onSelectSpeedBoostPreset(it)
+                showSpeedBoostDialog = false
+            },
+        )
     }
 
     if (showDataSaverDialog) {
@@ -496,6 +528,7 @@ fun HomeScreen(
         DnsQuickPickerDialog(
             current = settings.dnsPreset,
             overriddenByDataSaver = settings.isDnsOverriddenByDataSaver(),
+            overriddenBySpeedBoost = settings.isDnsOverriddenBySpeedBoost(),
             onDismiss = { showDnsDialog = false },
             onSelect = { preset ->
                 onSelectDnsPreset(preset, settings.customDns)
@@ -791,6 +824,69 @@ private fun ErrorBanner(
 }
 
 @Composable
+fun SpeedBoostPickerDialog(
+    current: SpeedBoostPreset,
+    dataSaverActive: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (SpeedBoostPreset) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PerdeColors.SurfaceCard,
+        title = { Text("İnternet Hızlandırma Profili", color = PerdeColors.TextPrimary) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SpeedBoostPreset.entries.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        RadioButton(
+                            selected = preset == current,
+                            onClick = { onSelect(preset) },
+                            colors = RadioButtonDefaults.colors(selectedColor = PerdeColors.EmeraldPrimary),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
+                            Text(
+                                text = speedBoostPresetLabel(preset),
+                                color = PerdeColors.TextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = speedBoostPresetDescription(preset),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PerdeColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (dataSaverActive) {
+                        "Not: Veri Tasarrufu açıkken DNS, DPI tavanı ve keepalive önceliği Veri Tasarrufu'nda kalır; hızlı zaman aşımı ve ağ geçiş kurtarma süreleri her zaman uygulanır."
+                    } else {
+                        "Not: Gerçek ağ parametrelerini (el sıkışma zaman aşımı, ağ geçiş tepkisi, 1.1.1.1 DNS, hafif DPI başlangıcı ve keepalive) optimize eder. Bağlantı süresi ana ekranda ve günlükte ölçülür."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PerdeColors.TextMuted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Kapat", color = PerdeColors.EmeraldBright) }
+        },
+    )
+}
+
+@Composable
 fun DataSaverPickerDialog(
     current: DataSaverPreset,
     onDismiss: () -> Unit,
@@ -908,6 +1004,7 @@ fun DpiQuickPickerDialog(
 private fun DnsQuickPickerDialog(
     current: DnsPreset,
     overriddenByDataSaver: Boolean,
+    overriddenBySpeedBoost: Boolean,
     onDismiss: () -> Unit,
     onSelect: (DnsPreset) -> Unit,
 ) {
@@ -920,6 +1017,13 @@ private fun DnsQuickPickerDialog(
                 if (overriddenByDataSaver) {
                     Text(
                         text = "Veri Tasarrufu aktifken reklam engelleme için AdGuard DNS kullanılır. Kendi Özel DNS'ini Ayarlar'dan tanımlarsan korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PerdeColors.EmeraldBright,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                } else if (overriddenBySpeedBoost) {
+                    Text(
+                        text = "Hızlandırma profili aktifken en düşük gecikme için Cloudflare 1.1.1.1 DNS önceliklenir. Özel DNS tanımlarsan korunur.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PerdeColors.EmeraldBright,
                     )
@@ -953,6 +1057,34 @@ private fun DnsQuickPickerDialog(
             TextButton(onClick = onDismiss) { Text("Kapat", color = PerdeColors.EmeraldBright) }
         },
     )
+}
+
+fun speedBoostPresetLabel(preset: SpeedBoostPreset): String = when (preset) {
+    SpeedBoostPreset.OFF -> "Kapalı"
+    SpeedBoostPreset.BALANCED -> "Dengeli"
+    SpeedBoostPreset.FAST -> "Hızlı"
+    SpeedBoostPreset.TURBO -> "Turbo"
+}
+
+fun speedBoostPresetSummary(preset: SpeedBoostPreset): String = when (preset) {
+    SpeedBoostPreset.OFF -> "Varsayılan zamanlama ve ayarlar"
+    SpeedBoostPreset.BALANCED -> "1.1.1.1 DNS + hızlı el sıkışma kontrolü"
+    SpeedBoostPreset.FAST -> "1.1.1.1 + hafif DPI başlangıcı + hızlı geçiş"
+    SpeedBoostPreset.TURBO -> "En hızlı geçiş + 15sn sıcak keepalive"
+}
+
+fun speedBoostPresetDescription(preset: SpeedBoostPreset): String = when (preset) {
+    SpeedBoostPreset.OFF ->
+        "Standart zaman aşımı (4.5 sn), ağ geçiş kontrolü ve kullanıcının seçtiği DNS/DPI ayarları."
+
+    SpeedBoostPreset.BALANCED ->
+        "Cloudflare 1.1.1.1 DNS önceliği + daha hızlı yanıt denetimi (4.0 sn / 200 ms) ve 1.2 sn ağ geçiş tepkisi."
+
+    SpeedBoostPreset.FAST ->
+        "1.1.1.1 DNS + önce Hafif DPI (Jc=4) ile düşük ek yüklü bağlantı dener, operatör engellerse otomatik yükseltir. 3.5 sn zaman aşımı, 1.0 sn geçiş tepkisi."
+
+    SpeedBoostPreset.TURBO ->
+        "En agresif tepki süreleri (3.0 sn zaman aşımı, 0.75 sn ağ geçişi), Hafif DPI başlangıcı, 1.1.1.1 DNS ve 15 sn keepalive ile mobil/NAT kopma gecikmelerini azaltır."
 }
 
 fun dataSaverPresetLabel(preset: DataSaverPreset): String = when (preset) {

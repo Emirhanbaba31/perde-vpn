@@ -15,7 +15,8 @@ object PerdeConfigCodec {
         dpiPreset: DpiPreset,
         settings: AppSettings,
     ): String {
-        val dns = settings.effectiveDnsServers().joinToString(", ")
+        val tuning = settings.effectiveTuning()
+        val dns = tuning.dnsServers.joinToString(", ")
         val allowedIps = if (settings.lanBypassEnabled) {
             CidrSubtractor.fullTunnelWithLanBypass().joinToString(", ")
         } else {
@@ -27,7 +28,7 @@ object PerdeConfigCodec {
             dpiPreset = dpiPreset,
             dnsLine = dns,
             allowedIpsLine = allowedIps,
-            keepaliveSec = settings.dataSaverPreset.keepaliveSec,
+            keepaliveSec = tuning.keepaliveSec,
         )
     }
 
@@ -182,6 +183,7 @@ object PerdeConfigCodec {
         selfPackageName: String = "app.perde.vpn",
         appSplitMode: AppSplitMode = AppSplitMode.EXCLUDE,
         includedPackages: Set<String> = emptySet(),
+        onOverrideNote: ((String) -> Unit)? = null,
     ): Config {
         val safeExcluded = excludedPackages
             .map { it.trim() }
@@ -198,10 +200,18 @@ object PerdeConfigCodec {
 
         val finalConf = when {
             hasIncludedApps -> confText
-            appSplitMode == AppSplitMode.INCLUDE && safeIncluded.isNotEmpty() && !hasExistingExcluded -> {
+            appSplitMode == AppSplitMode.INCLUDE && safeIncluded.isNotEmpty() -> {
+                val baseLines = if (hasExistingExcluded) {
+                    onOverrideNote?.invoke(
+                        "Yalnızca Seçililer modu aktif olduğu için profildeki ExcludedApplications satırı yerine kullanıcı dahil listesi uygulandı.",
+                    )
+                    stripKeyInSection(lines, "interface", "excludedapplications")
+                } else {
+                    lines
+                }
                 // Keep selfPackageName inside IncludedApplications so in-tunnel trace verification
                 // continues to traverse the VPN while protected /reg sockets still bypass Lockdown.
-                injectIncludedApplications(lines, (safeIncluded + selfPackageName).toSortedSet())
+                injectIncludedApplications(baseLines, (safeIncluded + selfPackageName).toSortedSet())
             }
             appSplitMode == AppSplitMode.INCLUDE -> {
                 // Empty include list falls back to full-device tunnel while still stripping selfPackageName.
@@ -343,6 +353,25 @@ object PerdeConfigCodec {
             }
         }
         return ips
+    }
+
+    private fun stripKeyInSection(lines: List<String>, section: String, key: String): List<String> {
+        var current = ""
+        val out = mutableListOf<String>()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                current = trimmed.substring(1, trimmed.length - 1).trim().lowercase()
+                out += line
+                continue
+            }
+            if (current == section && trimmed.contains("=")) {
+                val k = trimmed.substringBefore("=").trim()
+                if (k.equals(key, ignoreCase = true)) continue
+            }
+            out += line
+        }
+        return out
     }
 
     private fun hasKeyInSection(lines: List<String>, section: String, key: String): Boolean {

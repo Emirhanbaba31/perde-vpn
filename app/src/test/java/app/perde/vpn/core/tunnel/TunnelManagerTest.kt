@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.amnezia.awg.config.Config
 import org.amnezia.awg.crypto.KeyPair
 import org.junit.Assert.assertEquals
@@ -21,7 +22,9 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class TunnelManagerTest {
 
-    private class InMemoryPerdeStore : PerdeStore {
+    private class InMemoryPerdeStore(
+        private val yieldOnSuspend: Boolean = false,
+    ) : PerdeStore {
         private val settings = MutableStateFlow(AppSettings())
         private val identity = MutableStateFlow<WarpIdentity?>(null)
         private val pcIdentity = MutableStateFlow<WarpIdentity?>(null)
@@ -34,80 +37,120 @@ class TunnelManagerTest {
         override val customProfilesFlow: Flow<List<CustomProfile>> = profiles
         override val networkMemoryFlow: Flow<Map<String, WorkingEndpointRecord>> = memory
 
-        override suspend fun getSettings(): AppSettings = settings.value
+        override suspend fun getSettings(): AppSettings {
+            if (yieldOnSuspend) yield()
+            return settings.value
+        }
+
         override suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+            if (yieldOnSuspend) yield()
             settings.value = transform(settings.value)
         }
 
-        override suspend fun getWarpIdentity(): WarpIdentity? = identity.value
+        override suspend fun getWarpIdentity(): WarpIdentity? {
+            if (yieldOnSuspend) yield()
+            return identity.value
+        }
+
         override suspend fun saveWarpIdentity(identity: WarpIdentity) {
+            if (yieldOnSuspend) yield()
             this.identity.value = identity
         }
 
         override suspend fun clearWarpIdentity() {
+            if (yieldOnSuspend) yield()
             identity.value = null
         }
 
-        override suspend fun getPcWarpIdentity(): WarpIdentity? = pcIdentity.value
+        override suspend fun getPcWarpIdentity(): WarpIdentity? {
+            if (yieldOnSuspend) yield()
+            return pcIdentity.value
+        }
+
         override suspend fun savePcWarpIdentity(identity: WarpIdentity) {
+            if (yieldOnSuspend) yield()
             pcIdentity.value = identity
         }
 
         override suspend fun clearPcWarpIdentity() {
+            if (yieldOnSuspend) yield()
             pcIdentity.value = null
         }
 
-        override suspend fun getCustomProfiles(): List<CustomProfile> = profiles.value
+        override suspend fun getCustomProfiles(): List<CustomProfile> {
+            if (yieldOnSuspend) yield()
+            return profiles.value
+        }
+
         override suspend fun upsertCustomProfile(profile: CustomProfile) {
+            if (yieldOnSuspend) yield()
             profiles.value = profiles.value.filterNot { it.id == profile.id } + profile
         }
 
         override suspend fun deleteCustomProfile(id: String) {
+            if (yieldOnSuspend) yield()
             profiles.value = profiles.value.filterNot { it.id == id }
         }
 
-        override suspend fun getNetworkMemory(): Map<String, WorkingEndpointRecord> = memory.value
+        override suspend fun getNetworkMemory(): Map<String, WorkingEndpointRecord> {
+            if (yieldOnSuspend) yield()
+            return memory.value
+        }
+
         override suspend fun saveWorkingEndpoint(networkKey: String, record: WorkingEndpointRecord) {
+            if (yieldOnSuspend) yield()
             memory.value = memory.value + (networkKey to record)
         }
 
         override suspend fun clearNetworkMemory() {
+            if (yieldOnSuspend) yield()
             memory.value = emptyMap()
         }
     }
 
     private class FakeBackend(
-        private val workingEndpoints: Set<String> = setOf("162.159.192.1:2408"),
+        private var workingEndpoints: Set<String> = setOf("162.159.192.1:2408"),
         private val requireOutboundTrafficForHandshake: Boolean = false,
+        private val yieldOnSuspend: Boolean = false,
     ) : TunnelBackend {
         val startedEndpoints = mutableListOf<String>()
+        val startedConfigs = mutableListOf<Config>()
         val meteredHistory = mutableListOf<Boolean>()
         var lastIsMetered: Boolean = false
         var setDownCalls = 0
         var alwaysOnCb: (() -> Unit)? = null
+        var stateChangeCb: ((String, Boolean) -> Unit)? = null
         var up = false
         var currentEndpoint: String = ""
         var fakeHandshakeEpochMs: Long? = null
         var fakeTxBytes: Long = 1024L
         var outboundTrafficTriggered: Boolean = false
+        var failPublicKeys: Set<String> = emptySet()
 
         override suspend fun setUp(name: String, config: Config, isMetered: Boolean) {
+            if (yieldOnSuspend) yield()
             val ep = config.peers.first().endpoint.orElse(null)?.toString().orEmpty()
             currentEndpoint = ep
             lastIsMetered = isMetered
             meteredHistory += isMetered
             startedEndpoints += ep
+            startedConfigs += config
             outboundTrafficTriggered = false
             up = true
         }
 
         override suspend fun setDown(name: String) {
+            if (yieldOnSuspend) yield()
             setDownCalls++
             up = false
         }
 
         override fun getStats(name: String): TunnelStats? {
             if (!up) return null
+            val lastPrivKey = startedConfigs.lastOrNull()?.`interface`?.keyPair?.publicKey?.toBase64()
+            if (lastPrivKey != null && lastPrivKey in failPublicKeys) {
+                return TunnelStats(rxBytes = 0L, txBytes = 256L, latestHandshakeEpochMs = 0L)
+            }
             val hasRx = workingEndpoints.any { currentEndpoint.contains(it) } &&
                 (!requireOutboundTrafficForHandshake || outboundTrafficTriggered)
             return if (hasRx) {
@@ -126,6 +169,10 @@ class TunnelManagerTest {
             alwaysOnCb = cb
         }
 
+        override fun setStateChangeCallback(cb: (name: String, isUp: Boolean) -> Unit) {
+            stateChangeCb = cb
+        }
+
         override fun isAlwaysOnActive(): Boolean? = false
         override fun isLockdownActive(): Boolean? = false
     }
@@ -136,6 +183,7 @@ class TunnelManagerTest {
     ) : WarpApi {
         var registerCalls = 0
         var traceCalls = 0
+        val deletedDeviceIds = mutableListOf<String>()
         private val peerKp = KeyPair()
 
         override suspend fun register(publicKey: String, privateKey: String): WarpIdentity {
@@ -157,6 +205,10 @@ class TunnelManagerTest {
 
         override suspend fun applyLicense(identity: WarpIdentity, licenseKey: String): WarpIdentity {
             return identity.copy(licenseKey = licenseKey, warpPlus = true)
+        }
+
+        override suspend fun deleteRegistration(identity: WarpIdentity) {
+            deletedDeviceIds += identity.deviceId
         }
 
         override suspend fun fetchTrace(): TraceResult {
@@ -874,5 +926,199 @@ class TunnelManagerTest {
             "Applying WARP+ license while connected should reconnect cleanly",
             backend.startedEndpoints.size > startsBefore,
         )
+    }
+
+    @Test
+    fun networkChangeRecoveryWithSuspendingStoreAndBackendDoesNotSelfCancel() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore(yieldOnSuspend = true)
+        store.saveWorkingEndpoint(
+            networkKey = "cell:28601",
+            record = WorkingEndpointRecord(
+                endpoint = "162.159.192.1:500",
+                preset = DpiPreset.AGGRESSIVE,
+                lastSuccessEpochMs = 1L,
+            ),
+        )
+        val backend = FakeBackend(
+            workingEndpoints = setOf("162.159.192.1:2408", "162.159.192.1:500"),
+            yieldOnSuspend = true,
+        )
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 80L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+
+        // 1) Remembered-route network switch with real suspending calls must not self-cancel.
+        manager.onUnderlyingNetworkChanged("cell:28601")
+        advanceUntilIdle()
+
+        val afterRemembered = manager.state.value.status as? TunnelStatus.Connected
+        assertNotNull("Expected Connected after remembered-route switch, got ${manager.state.value.status}", afterRemembered)
+        assertEquals("cell:28601", afterRemembered?.networkKey)
+        assertEquals("162.159.192.1:500", afterRemembered?.activeEndpoint)
+        assertEquals("Recovery must swap atomically without calling setDown", 0, backend.setDownCalls)
+
+        // 2) Stall-recovery network switch with real suspending calls must also succeed without self-cancelling.
+        backend.fakeHandshakeEpochMs = 1L
+        manager.onUnderlyingNetworkChanged("wifi:office")
+        advanceUntilIdle()
+
+        val afterStall = manager.state.value.status as? TunnelStatus.Connected
+        assertNotNull("Expected Connected after stall recovery, got ${manager.state.value.status}", afterStall)
+        assertEquals("wifi:office", afterStall?.networkKey)
+        assertEquals(0, backend.setDownCalls)
+    }
+
+    @Test
+    fun externalVpnRevocationTransitionsConnectedTunnelToError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val notifiedStatuses = mutableListOf<TunnelStatus>()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            onNotificationStateChanged = { notifiedStatuses += it.status },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+
+        // Simulate transient DOWN callback while tunnel is still UP (atomic swap): must be ignored.
+        backend.stateChangeCb?.invoke(TunnelManager.TUNNEL_NAME, false)
+        advanceUntilIdle()
+        assertTrue(manager.state.value.status is TunnelStatus.Connected)
+
+        // Simulate real OS / other-VPN revocation: backend is now DOWN and fires stateChange(false).
+        backend.up = false
+        backend.stateChangeCb?.invoke(TunnelManager.TUNNEL_NAME, false)
+        advanceUntilIdle()
+
+        assertTrue("Expected Error on external VPN revocation, got ${manager.state.value.status}", manager.state.value.status is TunnelStatus.Error)
+        assertTrue(notifiedStatuses.last() is TunnelStatus.Error)
+    }
+
+    @Test
+    fun rapidConnectAndDisconnectPreserveLastCallerOrder() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore(yieldOnSuspend = true)
+        val backend = FakeBackend(
+            workingEndpoints = setOf("162.159.192.1:2408"),
+            yieldOnSuspend = true,
+        )
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        manager.disconnect()
+        manager.connect()
+        advanceUntilIdle()
+        assertTrue("Last call connect() must win, got ${manager.state.value.status}", manager.state.value.status is TunnelStatus.Connected)
+
+        manager.connect()
+        manager.disconnect()
+        advanceUntilIdle()
+        assertEquals(TunnelStatus.Disconnected, manager.state.value.status)
+    }
+
+    @Test
+    fun speedBoostTurboAppliesLightDpiStartWarmKeepaliveAndFastDns() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.BALANCED,
+                dnsPreset = DnsPreset.ADGUARD,
+                speedBoostPreset = SpeedBoostPreset.TURBO,
+            )
+        }
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:fast" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        val connected = manager.state.value.status as? TunnelStatus.Connected
+        assertNotNull(connected)
+        assertEquals(DpiPreset.LIGHT, connected?.activePreset)
+        assertEquals(SpeedBoostPreset.TURBO, connected?.activeSpeedBoost)
+        val appliedConfig = backend.startedConfigs.last()
+        assertEquals(15, appliedConfig.peers.first().persistentKeepalive.orElse(0))
+        assertTrue(appliedConfig.`interface`.dnsServers.any { it.hostAddress == "1.1.1.1" })
+    }
+
+    @Test
+    fun refreshWarpIdentityDeletesOldRegistrationOnSuccess() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        assertEquals("dev-1", store.getWarpIdentity()?.deviceId)
+
+        val res = manager.refreshWarpIdentity()
+        advanceUntilIdle()
+
+        assertTrue(res.isSuccess)
+        assertEquals("dev-2", store.getWarpIdentity()?.deviceId)
+        assertEquals(listOf("dev-1"), api.deletedDeviceIds)
     }
 }

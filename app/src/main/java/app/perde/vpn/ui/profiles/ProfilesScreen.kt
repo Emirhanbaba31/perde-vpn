@@ -50,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,13 @@ import app.perde.vpn.core.tunnel.WarpIdentity
 import app.perde.vpn.service.PcBundleShareHelper
 import app.perde.vpn.service.QrCodeHelper
 import app.perde.vpn.ui.theme.PerdeColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+
+private const val MAX_CONF_IMPORT_BYTES = 64 * 1024
 
 @Composable
 fun ProfilesScreen(
@@ -88,6 +96,7 @@ fun ProfilesScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var showPasteDialog by remember { mutableStateOf(false) }
     var qrExportPayload by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     var pcBundleReady by remember { mutableStateOf<List<PcWarpBundleEntry>?>(null) }
@@ -109,13 +118,34 @@ fun ProfilesScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                .orEmpty()
-            val fileName = uri.lastPathSegment?.substringAfterLast("/")?.removeSuffix(".conf")
-            onImportConfig(content, fileName)
-        }.onFailure {
-            onShowMessage("Dosya okunamadı: ${it.message}")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_CONF_IMPORT_BYTES) {
+                                throw IOException("Dosya çok büyük (en fazla 64 KB .conf dosyası desteklenir).")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toByteArray()
+                    } ?: throw IOException("Dosya açılamadı.")
+                    val content = bytes.toString(Charsets.UTF_8)
+                    val fileName = uri.lastPathSegment?.substringAfterLast("/")?.removeSuffix(".conf")
+                    content to fileName
+                }
+            }
+            result.onSuccess { (content, fileName) ->
+                onImportConfig(content, fileName)
+            }.onFailure {
+                onShowMessage("Dosya okunamadı: ${it.message}")
+            }
         }
     }
 

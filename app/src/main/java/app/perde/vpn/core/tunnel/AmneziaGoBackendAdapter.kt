@@ -20,12 +20,17 @@ class AmneziaGoBackendAdapter(
     private val goBackend = GoBackend(context.applicationContext, NoopTunnelActionHandler())
     private val tunnels = ConcurrentHashMap<String, SimpleTunnel>()
 
-    private class SimpleTunnel(private val tunnelName: String) : Tunnel {
+    @Volatile
+    private var stateChangeCallback: ((String, Boolean) -> Unit)? = null
+
+    private inner class SimpleTunnel(private val tunnelName: String) : Tunnel {
         @Volatile
         var metered: Boolean = false
 
         override fun getName(): String = tunnelName
-        override fun onStateChange(newState: Tunnel.State) = Unit
+        override fun onStateChange(newState: Tunnel.State) {
+            stateChangeCallback?.invoke(tunnelName, newState == Tunnel.State.UP)
+        }
         override fun isIpv4ResolutionPreferred(): Boolean = true
         override fun isMetered(): Boolean = metered
     }
@@ -74,6 +79,10 @@ class AmneziaGoBackendAdapter(
 
     override fun setAlwaysOnCallback(cb: () -> Unit) {
         AbstractBackend.setAlwaysOnCallback { cb() }
+    }
+
+    override fun setStateChangeCallback(cb: (name: String, isUp: Boolean) -> Unit) {
+        stateChangeCallback = cb
     }
 
     override fun isAlwaysOnActive(): Boolean? {

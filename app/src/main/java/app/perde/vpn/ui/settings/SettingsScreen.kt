@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,17 +63,21 @@ import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.tunnel.DnsPreset
 import app.perde.vpn.core.tunnel.DpiPreset
+import app.perde.vpn.core.tunnel.SpeedBoostPreset
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 import app.perde.vpn.core.tunnel.WarpIdentity
 import app.perde.vpn.core.tunnel.WorkingEndpointRecord
 import app.perde.vpn.ui.home.DataSaverPickerDialog
 import app.perde.vpn.ui.home.DpiQuickPickerDialog
+import app.perde.vpn.ui.home.SpeedBoostPickerDialog
 import app.perde.vpn.ui.home.dataSaverPresetLabel
 import app.perde.vpn.ui.home.dataSaverPresetSummary
 import app.perde.vpn.ui.home.dnsPresetShortLabel
 import app.perde.vpn.ui.home.dpiPresetDescription
 import app.perde.vpn.ui.home.dpiPresetLabel
+import app.perde.vpn.ui.home.speedBoostPresetLabel
+import app.perde.vpn.ui.home.speedBoostPresetSummary
 import app.perde.vpn.ui.theme.PerdeColors
 
 @Composable
@@ -85,6 +90,7 @@ fun SettingsScreen(
     onOpenLogs: () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
     onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
+    onSelectSpeedBoostPreset: (SpeedBoostPreset) -> Unit,
     onSelectDns: (DnsPreset, String) -> Unit,
     onToggleLanBypass: (Boolean) -> Unit,
     onClearNetworkMemory: () -> Unit,
@@ -95,6 +101,7 @@ fun SettingsScreen(
     var showDnsDialog by remember { mutableStateOf(false) }
     var showDpiDialog by remember { mutableStateOf(false) }
     var showDataSaverDialog by remember { mutableStateOf(false) }
+    var showSpeedBoostDialog by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -130,10 +137,14 @@ fun SettingsScreen(
                 onClick = onOpenExcludedApps,
             )
             SectionDivider()
-            val dnsSubtitle = if (settings.isDnsOverriddenByDataSaver()) {
-                "AdGuard (Veri Tasarrufu) • ${settings.effectiveDnsServers().joinToString(", ")}"
-            } else {
-                "${dnsPresetShortLabel(settings.dnsPreset)} (${settings.effectiveDnsServers().joinToString(", ")})"
+            val tuning = settings.effectiveTuning()
+            val dnsSubtitle = when {
+                tuning.dnsOverriddenByDataSaver ->
+                    "AdGuard (Veri Tasarrufu) • ${tuning.dnsServers.joinToString(", ")}"
+                tuning.dnsOverriddenBySpeedBoost ->
+                    "1.1.1.1 (Hızlandırma) • ${tuning.dnsServers.joinToString(", ")}"
+                else ->
+                    "${dnsPresetShortLabel(settings.dnsPreset)} (${tuning.dnsServers.joinToString(", ")})"
             }
             SettingsRow(
                 icon = Icons.Rounded.Dns,
@@ -153,6 +164,13 @@ fun SettingsScreen(
                 title = "DPI Gizleme Seviyesi",
                 subtitle = dpiSubtitle,
                 onClick = { showDpiDialog = true },
+            )
+            SectionDivider()
+            SettingsRow(
+                icon = Icons.Rounded.Speed,
+                title = "İnternet Hızlandırma",
+                subtitle = "${speedBoostPresetLabel(settings.speedBoostPreset)} • ${speedBoostPresetSummary(settings.speedBoostPreset)}",
+                onClick = { showSpeedBoostDialog = true },
             )
             SectionDivider()
             SettingsRow(
@@ -314,10 +332,23 @@ fun SettingsScreen(
             currentPreset = settings.dnsPreset,
             currentCustomDns = settings.customDns,
             overriddenByDataSaver = settings.isDnsOverriddenByDataSaver(),
+            overriddenBySpeedBoost = settings.isDnsOverriddenBySpeedBoost(),
             onDismiss = { showDnsDialog = false },
             onSave = { preset, custom ->
                 onSelectDns(preset, custom)
                 showDnsDialog = false
+            },
+        )
+    }
+
+    if (showSpeedBoostDialog) {
+        SpeedBoostPickerDialog(
+            current = settings.speedBoostPreset,
+            dataSaverActive = settings.dataSaverPreset != DataSaverPreset.OFF,
+            onDismiss = { showSpeedBoostDialog = false },
+            onSelect = {
+                onSelectSpeedBoostPreset(it)
+                showSpeedBoostDialog = false
             },
         )
     }
@@ -477,6 +508,7 @@ private fun DnsSettingsDialog(
     currentPreset: DnsPreset,
     currentCustomDns: String,
     overriddenByDataSaver: Boolean,
+    overriddenBySpeedBoost: Boolean,
     onDismiss: () -> Unit,
     onSave: (DnsPreset, String) -> Unit,
 ) {
@@ -497,6 +529,13 @@ private fun DnsSettingsDialog(
                 if (overriddenByDataSaver) {
                     Text(
                         text = "Veri Tasarrufu aktifken reklam engelleme için AdGuard DNS uygulanır; Özel DNS seçersen kendi DNS'in korunur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PerdeColors.EmeraldBright,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                } else if (overriddenBySpeedBoost) {
+                    Text(
+                        text = "İnternet Hızlandırma aktifken en düşük gecikme için Cloudflare 1.1.1.1 DNS önceliklenir; Özel DNS seçersen korunur.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PerdeColors.EmeraldBright,
                     )

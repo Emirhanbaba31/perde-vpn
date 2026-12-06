@@ -163,6 +163,7 @@ fun PerdeApp(
                         onSampleLiveStats = { viewModel.sampleLiveStats() },
                         onSelectDpiPreset = { viewModel.updateDpiPreset(it) },
                         onSelectDataSaverPreset = { viewModel.updateDataSaverPreset(it) },
+                        onSelectSpeedBoostPreset = { viewModel.updateSpeedBoostPreset(it) },
                         onLowerDataSaverAndRetry = {
                             viewModel.updateDataSaverPreset(DataSaverPreset.LIGHT, reconnectAlways = true)
                         },
@@ -199,6 +200,7 @@ fun PerdeApp(
                         onOpenLogs = { subScreen = SubScreen.LOGS },
                         onSelectDpiPreset = { viewModel.updateDpiPreset(it) },
                         onSelectDataSaverPreset = { viewModel.updateDataSaverPreset(it) },
+                        onSelectSpeedBoostPreset = { viewModel.updateSpeedBoostPreset(it) },
                         onSelectDns = { preset, custom -> viewModel.updateDns(preset, custom) },
                         onToggleLanBypass = { viewModel.setLanBypass(it) },
                         onClearNetworkMemory = { viewModel.clearNetworkMemory() },

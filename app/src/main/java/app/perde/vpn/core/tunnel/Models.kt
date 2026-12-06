@@ -55,6 +55,68 @@ enum class DataSaverPreset(
 }
 
 @Serializable
+enum class SpeedBoostPreset(
+    val watchdogTimeoutMs: Long,
+    val watchdogPollMs: Long,
+    val networkSwitchDebounceMs: Long,
+    val networkStallCheckMs: Long,
+    val keepaliveSec: Int,
+    val preferFastDns: Boolean,
+    val startWithLightDpi: Boolean,
+) {
+    OFF(
+        watchdogTimeoutMs = 4_500L,
+        watchdogPollMs = 300L,
+        networkSwitchDebounceMs = 1_500L,
+        networkStallCheckMs = 3_500L,
+        keepaliveSec = 25,
+        preferFastDns = false,
+        startWithLightDpi = false,
+    ),
+    BALANCED(
+        watchdogTimeoutMs = 4_000L,
+        watchdogPollMs = 200L,
+        networkSwitchDebounceMs = 1_200L,
+        networkStallCheckMs = 3_000L,
+        keepaliveSec = 25,
+        preferFastDns = true,
+        startWithLightDpi = false,
+    ),
+    FAST(
+        watchdogTimeoutMs = 3_500L,
+        watchdogPollMs = 150L,
+        networkSwitchDebounceMs = 1_000L,
+        networkStallCheckMs = 2_500L,
+        keepaliveSec = 25,
+        preferFastDns = true,
+        startWithLightDpi = true,
+    ),
+    TURBO(
+        watchdogTimeoutMs = 3_000L,
+        watchdogPollMs = 150L,
+        networkSwitchDebounceMs = 750L,
+        networkStallCheckMs = 2_500L,
+        keepaliveSec = 15,
+        preferFastDns = true,
+        startWithLightDpi = true,
+    ),
+}
+
+data class EffectiveTuning(
+    val dnsServers: List<String>,
+    val dnsOverriddenByDataSaver: Boolean,
+    val dnsOverriddenBySpeedBoost: Boolean,
+    val maxDpiPreset: DpiPreset,
+    val effectivePreferredDpi: DpiPreset,
+    val keepaliveSec: Int,
+    val forceMetered: Boolean,
+    val watchdogTimeoutMs: Long,
+    val watchdogPollMs: Long,
+    val networkSwitchDebounceMs: Long,
+    val networkStallCheckMs: Long,
+)
+
+@Serializable
 enum class DnsPreset(val servers: List<String>) {
     CLOUDFLARE_FAST(listOf("1.1.1.1", "1.0.0.1")),
     CLOUDFLARE_SECURITY(listOf("1.1.1.2", "1.0.0.2")),
@@ -102,6 +164,7 @@ data class AppSettings(
     val activeProfileId: String = BUILTIN_WARP_ID,
     val dpiPreset: DpiPreset = DpiPreset.BALANCED,
     val dataSaverPreset: DataSaverPreset = DataSaverPreset.OFF,
+    val speedBoostPreset: SpeedBoostPreset = SpeedBoostPreset.OFF,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE_FAST,
     val customDns: String = "",
     val lanBypassEnabled: Boolean = true,
@@ -118,22 +181,64 @@ data class AppSettings(
         return parsed.ifEmpty { DnsPreset.CLOUDFLARE_FAST.servers }
     }
 
-    fun isDnsOverriddenByDataSaver(): Boolean {
-        return dataSaverPreset.blockAdsViaDns &&
+    /**
+     * Single source of truth for resolving Data Saver vs Speed Boost precedence:
+     * - Data Saver always wins on data-costing controls (metered flag, AdGuard DNS, DPI cap, keepalive).
+     * - Speed Boost always controls timing knobs (watchdog & network-switch recovery) since they cost no data,
+     *   and when Data Saver is OFF it also controls fast 1.1.1.1 DNS preference, warm keepalive, and light DPI start.
+     */
+    fun effectiveTuning(): EffectiveTuning {
+        val dataSaverActive = dataSaverPreset != DataSaverPreset.OFF
+        val dnsByDataSaver = dataSaverPreset.blockAdsViaDns &&
             dnsPreset != DnsPreset.CUSTOM &&
             dnsPreset != DnsPreset.ADGUARD
-    }
+        val dnsBySpeedBoost = !dataSaverPreset.blockAdsViaDns &&
+            speedBoostPreset.preferFastDns &&
+            dnsPreset != DnsPreset.CUSTOM &&
+            dnsPreset != DnsPreset.CLOUDFLARE_FAST
 
-    fun effectiveDnsServers(): List<String> {
-        if (dataSaverPreset.blockAdsViaDns && dnsPreset != DnsPreset.CUSTOM) {
-            return DnsPreset.ADGUARD.servers
+        val dnsServers = when {
+            dataSaverPreset.blockAdsViaDns && dnsPreset != DnsPreset.CUSTOM -> DnsPreset.ADGUARD.servers
+            speedBoostPreset.preferFastDns && dnsPreset != DnsPreset.CUSTOM -> DnsPreset.CLOUDFLARE_FAST.servers
+            else -> resolveDnsServers()
         }
-        return resolveDnsServers()
+
+        val maxDpi = dataSaverPreset.maxDpiPreset
+        val cappedDpi = dpiPreset.cappedAt(maxDpi)
+        val effectivePreferredDpi = if (speedBoostPreset.startWithLightDpi && dpiPreset != DpiPreset.AGGRESSIVE) {
+            cappedDpi.cappedAt(DpiPreset.LIGHT)
+        } else {
+            cappedDpi
+        }
+
+        val keepalive = if (dataSaverActive) {
+            dataSaverPreset.keepaliveSec
+        } else {
+            speedBoostPreset.keepaliveSec
+        }
+
+        return EffectiveTuning(
+            dnsServers = dnsServers,
+            dnsOverriddenByDataSaver = dnsByDataSaver,
+            dnsOverriddenBySpeedBoost = dnsBySpeedBoost,
+            maxDpiPreset = maxDpi,
+            effectivePreferredDpi = effectivePreferredDpi,
+            keepaliveSec = keepalive,
+            forceMetered = dataSaverPreset.forceMetered,
+            watchdogTimeoutMs = speedBoostPreset.watchdogTimeoutMs,
+            watchdogPollMs = speedBoostPreset.watchdogPollMs,
+            networkSwitchDebounceMs = speedBoostPreset.networkSwitchDebounceMs,
+            networkStallCheckMs = speedBoostPreset.networkStallCheckMs,
+        )
     }
 
-    fun effectiveDpiPreset(): DpiPreset {
-        return dpiPreset.cappedAt(dataSaverPreset.maxDpiPreset)
-    }
+    fun isDnsOverriddenByDataSaver(): Boolean = effectiveTuning().dnsOverriddenByDataSaver
+
+    fun isDnsOverriddenBySpeedBoost(): Boolean = effectiveTuning().dnsOverriddenBySpeedBoost
+
+    fun effectiveDnsServers(): List<String> = effectiveTuning().dnsServers
+
+    fun effectiveDpiPreset(): DpiPreset = dpiPreset.cappedAt(dataSaverPreset.maxDpiPreset)
 
     companion object {
         private val IPV4_REGEX = Regex(
@@ -180,6 +285,8 @@ sealed class TunnelStatus {
         val activeEndpoint: String,
         val activePreset: DpiPreset?,
         val networkKey: String,
+        val connectDurationMs: Long = 0L,
+        val activeSpeedBoost: SpeedBoostPreset = SpeedBoostPreset.OFF,
     ) : TunnelStatus()
 
     data class Error(

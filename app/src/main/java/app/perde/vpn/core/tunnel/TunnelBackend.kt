@@ -8,6 +8,7 @@ interface TunnelBackend {
     fun getStats(name: String): TunnelStats?
     fun isUp(name: String): Boolean
     fun setAlwaysOnCallback(cb: () -> Unit)
+    fun setStateChangeCallback(cb: (name: String, isUp: Boolean) -> Unit) = Unit
     fun isAlwaysOnActive(): Boolean?
     fun isLockdownActive(): Boolean?
 }

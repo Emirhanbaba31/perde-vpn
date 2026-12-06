@@ -33,16 +33,18 @@ class TunnelManager(
     private val onNotificationStateChanged: ((TunnelUiState) -> Unit)? = null,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val watchdogTimeoutMs: Long = 4_500L,
-    private val watchdogPollMs: Long = 300L,
-    private val networkSwitchDebounceMs: Long = 1_500L,
-    private val networkStallCheckMs: Long = 3_500L,
+    private val watchdogTimeoutMs: Long? = null,
+    private val watchdogPollMs: Long? = null,
+    private val networkSwitchDebounceMs: Long? = null,
+    private val networkStallCheckMs: Long? = null,
     private val selfPackageName: String = "app.perde.vpn",
 ) {
     private val opMutex = Mutex()
     private val pcIdentityMutex = Mutex()
+    private val opJobLock = Any()
     private val networkChangeLock = Any()
-    private var activeConnectJob: Job? = null
+    @Volatile
+    private var currentOpJob: Job? = null
     private var networkChangeJob: Job? = null
     private var pendingNetworkKey: String? = null
     private var networkObserverHandle: AutoCloseable? = null
@@ -66,6 +68,44 @@ class TunnelManager(
             logStore.log("ALWAYS_ON", "Sistem Always-On VPN tetiklendi; son profil başlatılıyor.")
             connect()
         }
+        backend.setStateChangeCallback { name, isUp ->
+            if (name == TUNNEL_NAME && !isUp) {
+                handleExternalTunnelDown()
+            }
+        }
+    }
+
+    private fun enqueueOp(block: suspend () -> Unit) {
+        synchronized(opJobLock) {
+            val previous = currentOpJob
+            previous?.cancel()
+            currentOpJob = scope.launch(ioDispatcher) {
+                previous?.join()
+                opMutex.withLock {
+                    block()
+                }
+            }
+        }
+    }
+
+    private fun handleExternalTunnelDown() {
+        scope.launch(ioDispatcher) {
+            opMutex.withLock {
+                val current = _state.value
+                if (current.status !is TunnelStatus.Connected) return@withLock
+                if (backend.isUp(TUNNEL_NAME)) return@withLock
+                stopNetworkObserver()
+                lastSampledRx = 0L
+                lastSampledTx = 0L
+                lastSampleTimeMs = 0L
+                logStore.log("VPN", "VPN bağlantısı sistem veya başka bir uygulama tarafından kapatıldı.")
+                setError(
+                    message = "VPN bağlantısı sistem veya başka bir VPN uygulaması tarafından kapatıldı.",
+                    isWarp = current.isBuiltinWarp,
+                    profileName = current.activeProfileName,
+                )
+            }
+        }
     }
 
     fun toggle() {
@@ -76,47 +116,40 @@ class TunnelManager(
     }
 
     fun cancelConnecting() {
-        activeConnectJob?.cancel()
         disconnect()
     }
 
-    fun connect() {
-        activeConnectJob?.cancel()
-        activeConnectJob = scope.launch(ioDispatcher) {
-            opMutex.withLock {
-                connectInternal()
-            }
+    fun connect(forcedNetworkKey: String? = null) {
+        enqueueOp {
+            connectInternal(forcedNetworkKey = forcedNetworkKey)
         }
     }
 
     fun disconnect() {
-        activeConnectJob?.cancel()
         synchronized(networkChangeLock) {
             pendingNetworkKey = null
             networkChangeJob?.cancel()
             networkChangeJob = null
         }
-        scope.launch(ioDispatcher) {
-            opMutex.withLock {
-                stopNetworkObserver()
-                runCatching { backend.setDown(TUNNEL_NAME) }
-                    .onFailure { logStore.log("VPN", "Kapatma uyarısı: ${it.message}") }
-                lastSampledRx = 0L
-                lastSampledTx = 0L
-                lastSampleTimeMs = 0L
-                val settings = runCatching { store.getSettings() }.getOrDefault(AppSettings())
-                val profiles = runCatching { store.getCustomProfiles() }.getOrDefault(emptyList())
-                val profileName = resolveActiveProfileName(settings.activeProfileId, profiles)
-                val isWarp = settings.activeProfileId == BUILTIN_WARP_ID
-                updateState {
-                    TunnelUiState(
-                        status = TunnelStatus.Disconnected,
-                        isBuiltinWarp = isWarp,
-                        activeProfileName = profileName,
-                    )
-                }
-                logStore.log("VPN", "Bağlantı kesildi.")
+        enqueueOp {
+            stopNetworkObserver()
+            runCatching { backend.setDown(TUNNEL_NAME) }
+                .onFailure { logStore.log("VPN", "Kapatma uyarısı: ${it.message}") }
+            lastSampledRx = 0L
+            lastSampledTx = 0L
+            lastSampleTimeMs = 0L
+            val settings = runCatching { store.getSettings() }.getOrDefault(AppSettings())
+            val profiles = runCatching { store.getCustomProfiles() }.getOrDefault(emptyList())
+            val profileName = resolveActiveProfileName(settings.activeProfileId, profiles)
+            val isWarp = settings.activeProfileId == BUILTIN_WARP_ID
+            updateState {
+                TunnelUiState(
+                    status = TunnelStatus.Disconnected,
+                    isBuiltinWarp = isWarp,
+                    activeProfileName = profileName,
+                )
             }
+            logStore.log("VPN", "Bağlantı kesildi.")
         }
     }
 
@@ -127,9 +160,13 @@ class TunnelManager(
         }
     }
 
-    fun sampleLiveStats(): TunnelStats? {
+    suspend fun sampleLiveStats(): TunnelStats? {
         if (_state.value.status !is TunnelStatus.Connected) return null
-        val stats = backend.getStats(TUNNEL_NAME) ?: return null
+        val sampled = withContext(ioDispatcher) {
+            val stats = backend.getStats(TUNNEL_NAME) ?: return@withContext null
+            Triple(stats, backend.isAlwaysOnActive(), backend.isLockdownActive())
+        } ?: return null
+        val (stats, alwaysOn, lockdown) = sampled
         val now = System.currentTimeMillis()
         val elapsedMs = (now - lastSampleTimeMs).coerceAtLeast(1L)
         val rxPerSec = if (lastSampleTimeMs > 0 && stats.rxBytes >= lastSampledRx) {
@@ -151,8 +188,8 @@ class TunnelManager(
                 stats = stats,
                 rxBytesPerSec = rxPerSec,
                 txBytesPerSec = txPerSec,
-                isAlwaysOn = backend.isAlwaysOnActive(),
-                isLockdown = backend.isLockdownActive(),
+                isAlwaysOn = alwaysOn,
+                isLockdown = lockdown,
             )
         }
         return stats
@@ -179,7 +216,10 @@ class TunnelManager(
             networkChangeJob?.cancel()
             networkChangeJob = scope.launch(ioDispatcher) {
                 try {
-                    delay(networkSwitchDebounceMs)
+                    val initialTuning = runCatching { store.getSettings().effectiveTuning() }
+                        .getOrDefault(AppSettings().effectiveTuning())
+                    val effectiveDebounceMs = networkSwitchDebounceMs ?: initialTuning.networkSwitchDebounceMs
+                    delay(effectiveDebounceMs)
                     val latest = _state.value
                     val latestConnected = latest.status as? TunnelStatus.Connected ?: return@launch
                     if (!latest.isBuiltinWarp) return@launch
@@ -187,15 +227,16 @@ class TunnelManager(
 
                     logStore.log("NET", "Alt ağ değişti: ${latestConnected.networkKey} -> $newNetworkKey")
                     val settings = store.getSettings()
+                    val tuning = settings.effectiveTuning()
                     val remembered = store.getNetworkMemory()[newNetworkKey]
-                    val effectiveRememberedPreset = remembered?.preset?.cappedAt(settings.dataSaverPreset.maxDpiPreset)
+                    val effectiveRememberedPreset = remembered?.preset?.cappedAt(tuning.maxDpiPreset)
                     if (remembered != null &&
                         (remembered.endpoint != latestConnected.activeEndpoint || effectiveRememberedPreset != latestConnected.activePreset)
                     ) {
                         logStore.log("NET", "Yeni ağ için kayıtlı yol uygulanıyor: ${remembered.endpoint} ($effectiveRememberedPreset)")
-                        opMutex.withLock {
-                            connectInternal(forcedNetworkKey = newNetworkKey)
-                        }
+                        // Enqueue recovery via connect() instead of calling connectInternal() on networkChangeJob,
+                        // otherwise stopNetworkObserver() cancels the running coroutine itself.
+                        connect(forcedNetworkKey = newNetworkKey)
                         return@launch
                     }
 
@@ -204,13 +245,14 @@ class TunnelManager(
                     val baselineStats = backend.getStats(TUNNEL_NAME)
                     val baselineRx = baselineStats?.rxBytes ?: 0L
                     val baselineTx = baselineStats?.txBytes ?: 0L
-                    delay(networkStallCheckMs)
+                    val effectiveStallCheckMs = networkStallCheckMs ?: tuning.networkStallCheckMs
+                    delay(effectiveStallCheckMs)
                     val afterStats = backend.getStats(TUNNEL_NAME)
                     val progressed = afterStats != null && (
                         afterStats.rxBytes > baselineRx ||
                             afterStats.latestHandshakeEpochMs >= switchStartMs
                         )
-                    val keepaliveDisabledAndIdle = settings.dataSaverPreset.keepaliveSec == 0 &&
+                    val keepaliveDisabledAndIdle = tuning.keepaliveSec == 0 &&
                         (afterStats == null || afterStats.txBytes <= baselineTx)
                     if (keepaliveDisabledAndIdle && !progressed) {
                         logStore.log("NET", "Keepalive kapalı ve tünel boşta; gereksiz yeniden bağlanma atlandı.")
@@ -218,9 +260,7 @@ class TunnelManager(
                     }
                     if (!progressed && _state.value.status is TunnelStatus.Connected) {
                         logStore.log("NET", "Ağ geçişi sonrası trafik durakladı; otomatik kurtarma başlatılıyor.")
-                        opMutex.withLock {
-                            connectInternal(forcedNetworkKey = newNetworkKey)
-                        }
+                        connect(forcedNetworkKey = newNetworkKey)
                     }
                 } finally {
                     synchronized(networkChangeLock) {
@@ -236,6 +276,7 @@ class TunnelManager(
     suspend fun refreshWarpIdentity(): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
             logStore.log("WARP", "Yeni WARP kimliği oluşturuluyor...")
+            val previousIdentity = store.getWarpIdentity()
             val kp = KeyPair()
             // Register BEFORE deleting/replacing old identity so Lockdown Mode never locks user out.
             val newIdentity = warpApi.register(
@@ -246,10 +287,25 @@ class TunnelManager(
             logStore.log("WARP", "Yeni WARP kimliği güvenle kaydedildi.")
 
             // Re-check connected state INSIDE opMutex so a concurrent disconnect() is never undone.
+            var reconnectFailed = false
             opMutex.withLock {
                 if (_state.value.status is TunnelStatus.Connected && _state.value.isBuiltinWarp) {
                     connectInternal()
+                    if (_state.value.status !is TunnelStatus.Connected) {
+                        reconnectFailed = true
+                        if (previousIdentity != null) {
+                            logStore.log("WARP", "Yeni kimlik bağlanamadı; eski kimliğe geri dönülüyor.")
+                            store.saveWarpIdentity(previousIdentity)
+                            connectInternal()
+                        }
+                    }
                 }
+            }
+            if (reconnectFailed) {
+                throw IllegalStateException("Yeni WARP kimliği ile bağlantı kurulamadı; eski kimlik geri yüklendi.")
+            }
+            if (previousIdentity != null) {
+                runCatching { warpApi.deleteRegistration(previousIdentity) }
             }
         }.onFailure { err ->
             logStore.log("WARP", "Kimlik yenileme başarısız (eski kimlik korundu): ${err.message}")
@@ -371,15 +427,22 @@ class TunnelManager(
             return
         }
 
+        val connectStartMs = System.currentTimeMillis()
+        val tuning = settings.effectiveTuning()
+        val effectiveWatchdogTimeoutMs = watchdogTimeoutMs ?: tuning.watchdogTimeoutMs
+        val effectiveWatchdogPollMs = watchdogPollMs ?: tuning.watchdogPollMs
+
         val remembered = store.getNetworkMemory()[networkKey]
         val candidates = FallbackPlanner.planAttempts(
-            preferredPreset = settings.dpiPreset,
+            preferredPreset = tuning.effectivePreferredDpi,
             remembered = remembered,
             maxAttempts = 6,
-            maxDpiPreset = settings.dataSaverPreset.maxDpiPreset,
+            maxDpiPreset = tuning.maxDpiPreset,
         )
 
         var lastException: Exception? = null
+        var connectedProbeDeferred: kotlinx.coroutines.Deferred<TraceResult?>? = null
+        var connectedSuccess = false
         for ((index, candidate) in candidates.withIndex()) {
             val attemptNum = index + 1
             val progressMsg = if (attemptNum == 1) {
@@ -396,7 +459,7 @@ class TunnelManager(
             }
             logStore.log(
                 "TUNNEL",
-                "Deneme $attemptNum/${candidates.size}: ${candidate.endpoint} (DPI: ${candidate.preset}, Tasarruf: ${settings.dataSaverPreset})",
+                "Deneme $attemptNum/${candidates.size}: ${candidate.endpoint} (DPI: ${candidate.preset}, Tasarruf: ${settings.dataSaverPreset}, Hız: ${settings.speedBoostPreset})",
             )
 
             try {
@@ -412,19 +475,20 @@ class TunnelManager(
                     selfPackageName = selfPackageName,
                     appSplitMode = settings.appSplitMode,
                     includedPackages = settings.includedPackages,
+                    onOverrideNote = { note -> logStore.log("SPLIT", note) },
                 )
                 val attemptStartMs = System.currentTimeMillis()
                 backend.setUp(
                     name = TUNNEL_NAME,
                     config = config,
-                    isMetered = settings.dataSaverPreset.forceMetered,
+                    isMetered = tuning.forceMetered,
                 )
 
                 // Without PersistentKeepalive, WireGuard will not send a handshake on bring-up
                 // until outbound traffic enters the tunnel; run an in-tunnel trace probe so the
                 // watchdog does not falsely time out on an idle device, and reuse its result on
                 // success to avoid a second TLS handshake.
-                val probeDeferred = if (settings.dataSaverPreset.keepaliveSec == 0) {
+                val probeDeferred = if (tuning.keepaliveSec == 0) {
                     scope.async(ioDispatcher) {
                         runCatching { warpApi.fetchTrace() }.getOrNull()
                     }
@@ -432,7 +496,11 @@ class TunnelManager(
                     null
                 }
                 val handshakeReady = try {
-                    waitForTunnelHandshakeOrRx(attemptStartMs)
+                    waitForTunnelHandshakeOrRx(
+                        attemptStartMs = attemptStartMs,
+                        timeoutMs = effectiveWatchdogTimeoutMs,
+                        pollMs = effectiveWatchdogPollMs,
+                    )
                 } catch (e: CancellationException) {
                     probeDeferred?.cancel()
                     throw e
@@ -442,26 +510,34 @@ class TunnelManager(
                 }
 
                 if (handshakeReady) {
+                    val nowMs = System.currentTimeMillis()
+                    val connectDurationMs = (nowMs - connectStartMs).coerceAtLeast(0L)
+                    val handshakeDurationMs = (nowMs - attemptStartMs).coerceAtLeast(0L)
                     store.saveWorkingEndpoint(
                         networkKey = networkKey,
                         record = WorkingEndpointRecord(
                             endpoint = candidate.endpoint,
                             preset = candidate.preset,
-                            lastSuccessEpochMs = System.currentTimeMillis(),
+                            lastSuccessEpochMs = nowMs,
                         ),
                     )
-                    logStore.log("TUNNEL", "Bağlantı kuruldu: ${candidate.endpoint} (${candidate.preset}) [$networkKey]")
+                    logStore.log(
+                        "TUNNEL",
+                        "Bağlantı kuruldu: ${candidate.endpoint} (${candidate.preset}) [$networkKey] • toplam=${connectDurationMs}ms, el sıkışma=${handshakeDurationMs}ms, hız=${settings.speedBoostPreset}",
+                    )
                     val initialStats = backend.getStats(TUNNEL_NAME) ?: TunnelStats()
                     lastSampledRx = initialStats.rxBytes
                     lastSampledTx = initialStats.txBytes
-                    lastSampleTimeMs = System.currentTimeMillis()
+                    lastSampleTimeMs = nowMs
                     updateState {
                         TunnelUiState(
                             status = TunnelStatus.Connected(
-                                connectedAtEpochMs = System.currentTimeMillis(),
+                                connectedAtEpochMs = nowMs,
                                 activeEndpoint = candidate.endpoint,
                                 activePreset = candidate.preset,
                                 networkKey = networkKey,
+                                connectDurationMs = connectDurationMs,
+                                activeSpeedBoost = settings.speedBoostPreset,
                             ),
                             isBuiltinWarp = true,
                             activeProfileName = "Otomatik WARP",
@@ -472,25 +548,9 @@ class TunnelManager(
                         )
                     }
                     startNetworkObserver()
-                    val reusedTrace = if (probeDeferred != null) {
-                        try {
-                            withTimeoutOrNull(2_000L) { probeDeferred.await() }
-                        } finally {
-                            probeDeferred.cancel()
-                        }
-                    } else {
-                        null
-                    }
-                    if (reusedTrace != null) {
-                        logStore.log(
-                            "VERIFY",
-                            "Doğrulandı: WARP=${reusedTrace.warpState}, PoP=${reusedTrace.colo}, Loc=${reusedTrace.loc}",
-                        )
-                        _state.update { it.copy(trace = reusedTrace, traceLoading = false) }
-                    } else {
-                        runVerificationInternal()
-                    }
-                    return
+                    connectedProbeDeferred = probeDeferred
+                    connectedSuccess = true
+                    break
                 }
                 logStore.log("TUNNEL", "Deneme $attemptNum yanıt vermedi; sonraki yola geçiliyor.")
             } catch (e: CancellationException) {
@@ -504,11 +564,35 @@ class TunnelManager(
             }
         }
 
+        if (connectedSuccess) {
+            // Post-connect verification runs outside the try/catch(CancellationException)->setDown block
+            // so cancelling a pending trace during an UP->UP config swap never tears down the tunnel.
+            val reusedTrace = if (connectedProbeDeferred != null) {
+                try {
+                    withTimeoutOrNull(2_000L) { connectedProbeDeferred.await() }
+                } finally {
+                    connectedProbeDeferred.cancel()
+                }
+            } else {
+                null
+            }
+            if (reusedTrace != null) {
+                logStore.log(
+                    "VERIFY",
+                    "Doğrulandı: WARP=${reusedTrace.warpState}, PoP=${reusedTrace.colo}, Loc=${reusedTrace.loc}",
+                )
+                _state.update { it.copy(trace = reusedTrace, traceLoading = false) }
+            } else {
+                runVerificationInternal()
+            }
+            return
+        }
+
         withContext(NonCancellable) {
             runCatching { backend.setDown(TUNNEL_NAME) }
         }
         val reason = lastException?.message?.let { " ($it)" }.orEmpty()
-        val failureHint = if (settings.dataSaverPreset.maxDpiPreset < DpiPreset.AGGRESSIVE) {
+        val failureHint = if (tuning.maxDpiPreset < DpiPreset.AGGRESSIVE) {
             "Ağında sıkı DPI olabilir; Veri Tasarrufu seviyesini düşürmeyi veya özel bir .conf profilini deneyebilirsin."
         } else {
             "Ağında sıkı DPI olabilir; Agresif DPI modunu veya özel bir .conf profilini deneyebilirsin."
@@ -526,6 +610,10 @@ class TunnelManager(
         settings: AppSettings,
         networkKey: String,
     ) {
+        val connectStartMs = System.currentTimeMillis()
+        val tuning = settings.effectiveTuning()
+        val effectiveWatchdogTimeoutMs = watchdogTimeoutMs ?: tuning.watchdogTimeoutMs
+        val effectiveWatchdogPollMs = watchdogPollMs ?: tuning.watchdogPollMs
         updateState {
             TunnelUiState(
                 status = TunnelStatus.Connecting("${profile.name} bağlanıyor..."),
@@ -542,13 +630,14 @@ class TunnelManager(
                 selfPackageName = selfPackageName,
                 appSplitMode = settings.appSplitMode,
                 includedPackages = settings.includedPackages,
+                onOverrideNote = { note -> logStore.log("SPLIT", note) },
             )
             val hasKeepalive = config.peers.any { it.persistentKeepalive.orElse(0) > 0 }
             val attemptStartMs = System.currentTimeMillis()
             backend.setUp(
                 name = TUNNEL_NAME,
                 config = config,
-                isMetered = settings.dataSaverPreset.forceMetered,
+                isMetered = tuning.forceMetered,
             )
 
             // Verify peer responsiveness for keepalive or full-tunnel custom configs so dead
@@ -563,7 +652,11 @@ class TunnelManager(
                     null
                 }
                 val handshakeReady = try {
-                    waitForTunnelHandshakeOrRx(attemptStartMs)
+                    waitForTunnelHandshakeOrRx(
+                        attemptStartMs = attemptStartMs,
+                        timeoutMs = effectiveWatchdogTimeoutMs,
+                        pollMs = effectiveWatchdogPollMs,
+                    )
                 } catch (e: CancellationException) {
                     probeDeferred?.cancel()
                     throw e
@@ -588,15 +681,19 @@ class TunnelManager(
                 )
             }
 
+            val nowMs = System.currentTimeMillis()
+            val connectDurationMs = (nowMs - connectStartMs).coerceAtLeast(0L)
             val endpoint = config.peers.firstOrNull()?.endpoint?.orElse(null)?.toString().orEmpty()
-            logStore.log("TUNNEL", "Özel profil bağlandı: ${profile.name} ($endpoint)")
+            logStore.log("TUNNEL", "Özel profil bağlandı: ${profile.name} ($endpoint) • ${connectDurationMs}ms")
             updateState {
                 TunnelUiState(
                     status = TunnelStatus.Connected(
-                        connectedAtEpochMs = System.currentTimeMillis(),
+                        connectedAtEpochMs = nowMs,
                         activeEndpoint = endpoint.ifBlank { profile.name },
                         activePreset = null,
                         networkKey = networkKey,
+                        connectDurationMs = connectDurationMs,
+                        activeSpeedBoost = settings.speedBoostPreset,
                     ),
                     isBuiltinWarp = false,
                     activeProfileName = profile.name,
@@ -622,15 +719,20 @@ class TunnelManager(
         }
     }
 
-    private suspend fun waitForTunnelHandshakeOrRx(attemptStartMs: Long): Boolean {
+    private suspend fun waitForTunnelHandshakeOrRx(
+        attemptStartMs: Long,
+        timeoutMs: Long,
+        pollMs: Long,
+    ): Boolean {
+        val safePollMs = pollMs.coerceAtLeast(10L)
         var waited = 0L
-        while (waited < watchdogTimeoutMs) {
+        while (waited < timeoutMs) {
             val stats = backend.getStats(TUNNEL_NAME)
             if (stats != null && (stats.rxBytes > 0L || stats.latestHandshakeEpochMs >= attemptStartMs)) {
                 return true
             }
-            delay(watchdogPollMs)
-            waited += watchdogPollMs
+            delay(safePollMs)
+            waited += safePollMs
         }
         val finalStats = backend.getStats(TUNNEL_NAME)
         return finalStats != null && (finalStats.rxBytes > 0L || finalStats.latestHandshakeEpochMs >= attemptStartMs)

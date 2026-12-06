@@ -20,7 +20,11 @@ class AppContainer(
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val cryptoBox = AndroidKeystoreCryptoBox()
     val logStore = ConnectionLogStore(maxLines = 200)
-    val repository = PerdeRepository(appContext, cryptoBox)
+    val repository = PerdeRepository(
+        context = appContext,
+        cryptoBox = cryptoBox,
+        onDecryptFailure = { msg -> logStore.log("CRYPTO", msg) },
+    )
     val networkFingerprintProvider = NetworkFingerprintProvider(appContext)
     val backend = AmneziaGoBackendAdapter(appContext)
     val warpApi = WarpApiClient(socketProtector = { socket -> backend.protectSocket(socket) })

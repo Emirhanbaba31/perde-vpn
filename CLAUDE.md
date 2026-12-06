@@ -5,7 +5,7 @@
 ## Authoritative Pointers
 - **Design spec (user-approved):** `docs/superpowers/specs/2026-11-28-perde-android-vpn-design.md` — read before changing architecture, UX flows, or privacy promises.
 - **Implementation plan:** `docs/superpowers/plans/2026-11-28-perde-android-vpn.md` — read for module boundaries and test coverage map.
-- **GitHub & Releases:** `https://github.com/Emirhanbaba31/perde-vpn` (current release: `v1.0.0`, universal APK `Perde-v1.0.0.apk`).
+- **GitHub & Releases:** `https://github.com/Emirhanbaba31/perde-vpn` (current release: `v1.4.0`, R8-minified signed release APKs `Perde-v1.4.0-arm64-v8a.apk` & `Perde-v1.4.0-universal.apk`).
 
 ## Local Machine & Build Gotchas
 - **No NDK installed** (JDK 21, Android SDK 36, Build-Tools 35/36, Gradle 8.14.3). Keep using prebuilt Maven AARs (`amneziawg-android:2.3.7` bundles `libam-go.so`).
@@ -14,12 +14,13 @@
   - Keep forward slashes in `local.properties` (`sdk.dir=C\:/Users/...`) so Android Lint `PropertyEscape` stays green.
 - **Standard verification command** (offline once deps cached):
   ```powershell
-  .\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+  .\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
   ```
-- **Publish updated APK to GitHub Releases:**
+- **Publish updated release APKs to GitHub Releases** (requires local gitignored `keystore.properties` pointing to `%USERPROFILE%\.perde-keys\perde-release.jks`):
   ```powershell
-  Copy-Item "app\build\outputs\apk\debug\app-debug.apk" "app\build\outputs\apk\debug\Perde-vX.Y.Z.apk" -Force
-  gh release create vX.Y.Z "app\build\outputs\apk\debug\Perde-vX.Y.Z.apk#Perde-vX.Y.Z.apk" --title "Perde vX.Y.Z"
+  Copy-Item "app\build\outputs\apk\release\app-arm64-v8a-release.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-arm64-v8a.apk" -Force
+  Copy-Item "app\build\outputs\apk\release\app-universal-release.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-universal.apk" -Force
+  gh release create vX.Y.Z "app\build\outputs\apk\release\Perde-vX.Y.Z-arm64-v8a.apk#Perde-vX.Y.Z-arm64-v8a.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-universal.apk#Perde-vX.Y.Z-universal.apk" --title "Perde vX.Y.Z"
   ```
 
 ## Hard Invariants (Preserve on Every Change)
@@ -42,12 +43,16 @@
    - `app/proguard-rules.pro` keeps `AbstractBackend.vpnService` for R8 reflection (`isAlwaysOn`, `isLockdownEnabled`, `protectSocket`).
    - Zero analytics/telemetry, zero location permission, zero camera permission, no continuous idle animations.
 
-## Current State (Android v1.3.0 — 2026-12-05)
-- **Android (`:app`):** `v1.3.0` complete — builds on 5-tier Data Saver (`v1.1.0`) and **PC için WARP Paketi** (`v1.2.0`) with:
-  - **Hardening (R1–R5):** Lockdown/DNS-poisoning IPv4 fallback DNS (`FallbackWarpDns` + `directIpRegClient` on `WarpApiClient`), deterministic active underlying network tracking + capability-churn deduplication (`NetworkFingerprintProvider` + `TunnelManager`), custom `.conf` handshake verification (`connectCustomProfile`), `opMutex`-guarded `applyWarpPlusLicense` with reconnect, Always-On warning + Android VPN Settings shortcut on Error card, and IPv6 WARP literal fallback (`[2606:4700:d0::a29f:c001]:2408`) reserved in the 6th attempt slot.
-  - **UX & Packaging:** ABI splits (`arm64-v8a` ~18 MB + `armeabi-v7a` + `universal` ~58 MB), optional gitignored `keystore.properties` release signing support, 1-tap ErrorBanner recovery buttons, redacted `"Günlüğü Paylaş"`, `AppSplitMode` (Exclude vs Include-Only keeping `app.perde.vpn` inside the tunnel for truthful trace verification), and PC export `PrivateKey` warning + manual/stale cache cleanup.
-- **PC Architecture Decision (Joint Antigravity + Claude Opus 5.5 3-round security audit):** Option A1 adopted (experimental `:desktop` module removed) to eliminate unsigned elevated JVM/service/reboot-lockout risks on Windows.
-- **Verification:** Run `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
+## Current State (Android v1.4.0 — 2026-12-06)
+- **Android (`:app`):** `v1.4.0` complete — builds on 5-tier Data Saver (`v1.1.0`), **PC için WARP Paketi** (`v1.2.0`), and tunnel hardening (`v1.3.0`) with:
+  - **Joint Antigravity + Claude Opus 5.5 Audit Fixes:**
+    - Fixed critical `networkChangeJob` self-cancellation during Wi-Fi↔cellular recovery (`connect(forcedNetworkKey)` via serialized `opJob`).
+    - Wired `AmneziaGoBackendAdapter.SimpleTunnel.onStateChange(DOWN)` -> `TunnelManager` (`opMutex`-guarded) so external OS / competing-VPN revocation transitions UI, notification, and QS Tile to `Error` immediately without false triggers on atomic `UP->UP` swaps.
+    - Moved live stats sampling and bounded (64 KB) `.conf` file import onto `Dispatchers.IO`; surfaced Keystore decryption failures via `PerdeRepository.decryptFailureCount` + deduplicated log + buffered one-time snackbar while preserving encrypted custom profiles on disk.
+    - Serialized `connect()` / `disconnect()` via single `@Volatile currentOpJob` (`previous?.cancel()` + `previous?.join()`), moved post-connect verification outside the `CancellationException -> setDown` block, added `refreshWarpIdentity` rollback + old registration cleanup, fixed `INCLUDE` mode overriding `.conf` `ExcludedApplications`, bumped `targetSdk = 36`, tightened `proguard-rules.pro`, added API 26–27 `network_security_config.xml`, and added GitHub Actions CI (`.github/workflows/android-ci.yml`).
+  - **4-Tier Speed Boost Profiles (`SpeedBoostPreset`):** `Kapalı` / `Dengeli` / `Hızlı` / `Turbo` with pure `AppSettings.effectiveTuning()` conflict resolution against `DataSaverPreset` (Data Saver wins on data-costing knobs; Speed Boost controls watchdog & switch recovery timings, fast 1.1.1.1 DNS, light DPI start with auto-escalation, and 15s warm keepalive on Turbo) plus measured connect duration on Home & Logs.
+  - **Signed Minified Release APKs:** Local RSA-4096 PKCS12 keystore outside git (`%USERPROFILE%\.perde-keys\perde-release.jks`) + gitignored `keystore.properties` (UTF-8 without BOM), verified with R8 minification & resource shrinking (`:app:assembleRelease`).
+- **Verification:** Run `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease`.
 
 ## Likely Next-Session Tasks (After User Tests on Phone)
 1. **Real-device Turkish ISP/carrier tuning:** If handshakes stall on Turkcell / Turk Telekom / Vodafone, inspect **Bağlantı Günlüğü** (now shareable with 1 tap) and tune `FallbackPlanner.curatedEndpoints` ports or `DpiPreset` `Jc/Jmin/Jmax` values.

@@ -19,17 +19,18 @@ import app.perde.vpn.core.tunnel.ImportResult
 import app.perde.vpn.core.tunnel.PcWarpBundleBuilder
 import app.perde.vpn.core.tunnel.PcWarpBundleEntry
 import app.perde.vpn.core.tunnel.PerdeConfigCodec
+import app.perde.vpn.core.tunnel.SpeedBoostPreset
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 import app.perde.vpn.core.tunnel.WarpIdentity
 import app.perde.vpn.core.tunnel.WorkingEndpointRecord
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,14 +83,29 @@ class PerdeViewModel(
     private val _appsLoading = MutableStateFlow(false)
     val appsLoading: StateFlow<Boolean> = _appsLoading.asStateFlow()
 
-    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val snackbarMessages = _snackbarMessages.asSharedFlow()
+    private val _snackbarMessages = Channel<String>(Channel.BUFFERED)
+    val snackbarMessages = _snackbarMessages.receiveAsFlow()
+
+    private var decryptWarningEmitted = false
+
+    init {
+        viewModelScope.launch {
+            container.repository.decryptFailureCount.collect { failures ->
+                if (failures > 0 && !decryptWarningEmitted) {
+                    decryptWarningEmitted = true
+                    _snackbarMessages.trySend(
+                        "Şifreli verilerden biri Keystore ile çözülemedi. Ayrıntı için Bağlantı Günlüğü'nü kontrol edin.",
+                    )
+                }
+            }
+        }
+    }
 
     fun connect() = container.tunnelManager.connect()
     fun disconnect() = container.tunnelManager.disconnect()
     fun cancelConnecting() = container.tunnelManager.cancelConnecting()
     fun refreshVerification() = container.tunnelManager.refreshVerification()
-    fun sampleLiveStats() = container.tunnelManager.sampleLiveStats()
+    suspend fun sampleLiveStats() = container.tunnelManager.sampleLiveStats()
 
     fun selectProfile(profileId: String) {
         viewModelScope.launch {
@@ -115,6 +131,16 @@ class PerdeViewModel(
     fun updateDataSaverPreset(preset: DataSaverPreset, reconnectAlways: Boolean = false) {
         viewModelScope.launch {
             container.repository.updateSettings { it.copy(dataSaverPreset = preset) }
+            val shouldReconnect = reconnectAlways || tunnelState.value.status is TunnelStatus.Connected
+            if (shouldReconnect) {
+                container.tunnelManager.connect()
+            }
+        }
+    }
+
+    fun updateSpeedBoostPreset(preset: SpeedBoostPreset, reconnectAlways: Boolean = false) {
+        viewModelScope.launch {
+            container.repository.updateSettings { it.copy(speedBoostPreset = preset) }
             val shouldReconnect = reconnectAlways || tunnelState.value.status is TunnelStatus.Connected
             if (shouldReconnect) {
                 container.tunnelManager.connect()
@@ -195,18 +221,18 @@ class PerdeViewModel(
                 )
                 viewModelScope.launch {
                     container.repository.upsertCustomProfile(profile)
-                    _snackbarMessages.tryEmit("\"$finalName\" profili eklendi.")
+                    _snackbarMessages.trySend("\"$finalName\" profili eklendi.")
                 }
             }
 
             ImportResult.AmneziaUriUnsupported -> {
-                _snackbarMessages.tryEmit(
+                _snackbarMessages.trySend(
                     "Bu AmneziaVPN'in paketli formatı (vpn://). Lütfen Amnezia'dan '.conf olarak paylaş' seçeneğini kullanın.",
                 )
             }
 
             is ImportResult.Invalid -> {
-                _snackbarMessages.tryEmit("Geçersiz yapılandırma: ${result.reason}")
+                _snackbarMessages.trySend("Geçersiz yapılandırma: ${result.reason}")
             }
         }
         return result
@@ -219,7 +245,7 @@ class PerdeViewModel(
             if (wasActive && tunnelState.value.status is TunnelStatus.Connected) {
                 container.tunnelManager.disconnect()
             }
-            _snackbarMessages.tryEmit("Profil silindi.")
+            _snackbarMessages.trySend("Profil silindi.")
         }
     }
 
@@ -250,18 +276,18 @@ class PerdeViewModel(
     fun clearNetworkMemory() {
         viewModelScope.launch {
             container.repository.clearNetworkMemory()
-            _snackbarMessages.tryEmit("Ağ hafızası temizlendi.")
+            _snackbarMessages.trySend("Ağ hafızası temizlendi.")
         }
     }
 
     fun refreshWarpIdentity() {
         viewModelScope.launch {
-            _snackbarMessages.tryEmit("Yeni WARP kimliği alınıyor...")
+            _snackbarMessages.trySend("Yeni WARP kimliği alınıyor...")
             val res = container.tunnelManager.refreshWarpIdentity()
             if (res.isSuccess) {
-                _snackbarMessages.tryEmit("WARP kimliği yenilendi.")
+                _snackbarMessages.trySend("WARP kimliği yenilendi.")
             } else {
-                _snackbarMessages.tryEmit(
+                _snackbarMessages.trySend(
                     "Yenilenemedi (eski kimlik korundu): ${res.exceptionOrNull()?.message ?: "Hata"}",
                 )
             }
@@ -276,7 +302,7 @@ class PerdeViewModel(
                 val res = container.tunnelManager.getOrCreatePcWarpIdentity()
                 val pcId = res.getOrNull()
                 if (pcId == null) {
-                    _snackbarMessages.tryEmit(
+                    _snackbarMessages.trySend(
                         "PC WARP kimliği alınamadı: ${res.exceptionOrNull()?.message ?: "Bağlantını kontrol et."}",
                     )
                     return@launch
@@ -301,12 +327,12 @@ class PerdeViewModel(
         viewModelScope.launch {
             _pcBundleLoading.value = true
             try {
-                _snackbarMessages.tryEmit("PC için yeni WARP kimliği alınıyor...")
+                _snackbarMessages.trySend("PC için yeni WARP kimliği alınıyor...")
                 val res = container.tunnelManager.refreshPcWarpIdentity()
                 if (res.isSuccess) {
-                    _snackbarMessages.tryEmit("PC WARP kimliği yenilendi. Yeni paketi PC'ye aktarabilirsin.")
+                    _snackbarMessages.trySend("PC WARP kimliği yenilendi. Yeni paketi PC'ye aktarabilirsin.")
                 } else {
-                    _snackbarMessages.tryEmit(
+                    _snackbarMessages.trySend(
                         "PC kimliği yenilenemedi (eski PC kimliği korundu): ${res.exceptionOrNull()?.message ?: "Hata"}",
                     )
                 }
@@ -320,9 +346,9 @@ class PerdeViewModel(
         viewModelScope.launch {
             val res = container.tunnelManager.applyWarpPlusLicense(licenseKey)
             if (res.isSuccess) {
-                _snackbarMessages.tryEmit("WARP+ lisans anahtarı uygulandı.")
+                _snackbarMessages.trySend("WARP+ lisans anahtarı uygulandı.")
             } else {
-                _snackbarMessages.tryEmit(res.exceptionOrNull()?.message ?: "Lisans uygulanamadı.")
+                _snackbarMessages.trySend(res.exceptionOrNull()?.message ?: "Lisans uygulanamadı.")
             }
         }
     }
@@ -330,34 +356,39 @@ class PerdeViewModel(
     fun clearLogs() = container.logStore.clear()
 
     fun showMessage(message: String) {
-        _snackbarMessages.tryEmit(message)
+        _snackbarMessages.trySend(message)
     }
 
     fun loadInstalledApps(context: Context) {
         if (_installedApps.value.isNotEmpty() || _appsLoading.value) return
         viewModelScope.launch {
             _appsLoading.value = true
-            val selfPkg = context.packageName
-            val list = withContext(Dispatchers.IO) {
-                val pm = context.packageManager
-                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                apps.asSequence()
-                    .filter { it.packageName != selfPkg }
-                    .map { info ->
-                        val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                        val label = runCatching { pm.getApplicationLabel(info).toString() }
-                            .getOrDefault(info.packageName)
-                        InstalledAppItem(
-                            packageName = info.packageName,
-                            label = label,
-                            isSystemApp = isSys,
-                        )
-                    }
-                    .sortedBy { it.label.lowercase() }
-                    .toList()
+            try {
+                val selfPkg = context.packageName
+                val list = withContext(Dispatchers.IO) {
+                    val pm = context.packageManager
+                    val apps = pm.getInstalledApplications(0)
+                    apps.asSequence()
+                        .filter { it.packageName != selfPkg }
+                        .map { info ->
+                            val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                            val label = runCatching { pm.getApplicationLabel(info).toString() }
+                                .getOrDefault(info.packageName)
+                            InstalledAppItem(
+                                packageName = info.packageName,
+                                label = label,
+                                isSystemApp = isSys,
+                            )
+                        }
+                        .sortedBy { it.label.lowercase() }
+                        .toList()
+                }
+                _installedApps.value = list
+            } catch (e: Exception) {
+                _snackbarMessages.trySend("Uygulama listesi yüklenemedi: ${e.message ?: "Bilinmeyen hata"}")
+            } finally {
+                _appsLoading.value = false
             }
-            _installedApps.value = list
-            _appsLoading.value = false
         }
     }
 

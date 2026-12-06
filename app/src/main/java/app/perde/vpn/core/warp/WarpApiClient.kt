@@ -34,6 +34,7 @@ import kotlin.coroutines.resumeWithException
 interface WarpApi {
     suspend fun register(publicKey: String, privateKey: String): WarpIdentity
     suspend fun applyLicense(identity: WarpIdentity, licenseKey: String): WarpIdentity
+    suspend fun deleteRegistration(identity: WarpIdentity) = Unit
     suspend fun fetchTrace(): TraceResult
 }
 
@@ -158,7 +159,8 @@ class WarpApiClient(
                         if (response.code == 404 || response.code == 410) {
                             lastError = IOException("WARP API HTTP ${response.code}")
                         } else {
-                            throw IOException("Cloudflare WARP kaydı başarısız (HTTP ${response.code})")
+                            lastError = IOException("Cloudflare WARP kaydı başarısız (HTTP ${response.code})")
+                            break
                         }
                     }
                 } catch (e: CancellationException) {
@@ -200,6 +202,21 @@ class WarpApiClient(
                 )
             }
         }
+
+    override suspend fun deleteRegistration(identity: WarpIdentity) = withContext(Dispatchers.IO) {
+        if (identity.deviceId.isBlank() || identity.token.isBlank()) return@withContext
+        val request = Request.Builder()
+            .url("https://api.cloudflareclient.com/${REG_API_VERSIONS.first()}/reg/${identity.deviceId}")
+            .header("Authorization", "Bearer ${identity.token}")
+            .header("CF-Client-Version", "a-6.10-2158")
+            .header("User-Agent", "okhttp/3.12.1")
+            .delete()
+            .build()
+        runCatching {
+            executeRegRequestWithDnsFallback(request).use { /* best-effort cleanup */ }
+        }
+        Unit
+    }
 
     private suspend fun executeRegRequestWithDnsFallback(request: Request): Response {
         return try {
