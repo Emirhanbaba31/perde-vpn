@@ -79,6 +79,38 @@ object FallbackPlanner {
         return result.take(maxAttempts)
     }
 
+    /**
+     * Returns up to 4 distinct Cloudflare WARP IPv4 address ranges on the currently working port
+     * so lowest-ping optimization compares actual ISP routing paths (e.g. IST vs SOF/FRA)
+     * without switching away from an unthrottled UDP port.
+     */
+    fun gamingProbeEndpoints(currentEndpoint: String): List<String> {
+        val port = extractIpv4Port(currentEndpoint) ?: "2408"
+        val distinctHosts = listOf(
+            "162.159.192.1",
+            "162.159.193.1",
+            "162.159.195.1",
+            "188.114.96.1",
+        )
+        val result = LinkedHashSet<String>()
+        if (currentEndpoint.isNotBlank() && !currentEndpoint.startsWith("[")) {
+            result += currentEndpoint.trim()
+        }
+        for (host in distinctHosts) {
+            if (result.size >= 4) break
+            result += "$host:$port"
+        }
+        return result.toList()
+    }
+
+    private fun extractIpv4Port(endpoint: String): String? {
+        val trimmed = endpoint.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("[")) return null
+        val port = trimmed.substringAfterLast(":", "")
+        val portNum = port.toIntOrNull() ?: return null
+        return if (portNum in 1..65535) port else null
+    }
+
     private fun buildEscalationOrder(preferred: DpiPreset): List<DpiPreset> {
         return when (preferred) {
             DpiPreset.OFF -> listOf(DpiPreset.LIGHT, DpiPreset.BALANCED, DpiPreset.AGGRESSIVE)

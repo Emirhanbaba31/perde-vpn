@@ -180,9 +180,11 @@ class TunnelManagerTest {
     private class FakeWarpApi(
         var failRegister: Boolean = false,
         var onFetchTrace: (() -> Unit)? = null,
+        var rttProvider: (() -> RttMeasurement)? = null,
     ) : WarpApi {
         var registerCalls = 0
         var traceCalls = 0
+        var measureRttCalls = 0
         val deletedDeviceIds = mutableListOf<String>()
         private val peerKp = KeyPair()
 
@@ -215,6 +217,18 @@ class TunnelManagerTest {
             traceCalls++
             onFetchTrace?.invoke()
             return TraceResult(ip = "104.28.201.4", warpState = WarpTraceState.ON, colo = "IST", loc = "TR")
+        }
+
+        override suspend fun measureRtt(samples: Int): RttMeasurement {
+            measureRttCalls++
+            return rttProvider?.invoke() ?: RttMeasurement(
+                medianMs = 34L,
+                jitterMs = 3L,
+                minMs = 30L,
+                maxMs = 40L,
+                sampleCount = samples,
+                colo = "IST",
+            )
         }
     }
 
@@ -1120,5 +1134,141 @@ class TunnelManagerTest {
         assertTrue(res.isSuccess)
         assertEquals("dev-2", store.getWarpIdentity()?.deviceId)
         assertEquals(listOf("dev-1"), api.deletedDeviceIds)
+    }
+
+    @Test
+    fun gamingPresetMeasuresRttAutomaticallyAfterConnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings { it.copy(speedBoostPreset = SpeedBoostPreset.GAMING) }
+        val backend = FakeBackend(workingEndpoints = setOf("162.159.192.1:2408"))
+        val api = FakeWarpApi()
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:game" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+
+        assertEquals(1, api.measureRttCalls)
+        assertEquals(34L, manager.state.value.rtt?.medianMs)
+        assertEquals(3L, manager.state.value.rtt?.jitterMs)
+        assertEquals("IST", manager.state.value.rtt?.colo)
+    }
+
+    @Test
+    fun findLowestPingRouteSelectsFastestRangeAtomicallyAndSavesMemory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings {
+            it.copy(
+                dpiPreset = DpiPreset.AGGRESSIVE,
+                speedBoostPreset = SpeedBoostPreset.GAMING,
+            )
+        }
+        val backend = FakeBackend(
+            workingEndpoints = setOf(
+                "162.159.192.1:2408",
+                "162.159.193.1:2408",
+                "162.159.195.1:2408",
+                "188.114.96.1:2408",
+            ),
+            yieldOnSuspend = true,
+        )
+        val rttByHost = mapOf(
+            "162.159.192.1" to RttMeasurement(52L, 8L, 45L, 65L, 3, "FRA"),
+            "162.159.193.1" to RttMeasurement(21L, 2L, 19L, 24L, 3, "IST"),
+            "162.159.195.1" to RttMeasurement(38L, 5L, 34L, 45L, 3, "SOF"),
+            "188.114.96.1" to RttMeasurement(21L, 6L, 18L, 31L, 3, "IST"),
+        )
+        val api = FakeWarpApi(
+            rttProvider = {
+                val host = backend.currentEndpoint.substringBefore(":")
+                rttByHost[host] ?: RttMeasurement(99L, 10L, 90L, 110L, 3, "CF")
+            },
+        )
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "cell:28601" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        assertEquals("162.159.192.1:2408", (manager.state.value.status as TunnelStatus.Connected).activeEndpoint)
+
+        manager.findLowestPingRoute()
+        advanceUntilIdle()
+
+        val connected = manager.state.value.status as? TunnelStatus.Connected
+        assertNotNull(connected)
+        assertEquals("162.159.193.1:2408", connected?.activeEndpoint)
+        assertEquals(DpiPreset.LIGHT, connected?.activePreset)
+        assertEquals(21L, manager.state.value.rtt?.medianMs)
+        assertEquals(2L, manager.state.value.rtt?.jitterMs)
+        assertNull(manager.state.value.pingOptimization)
+        assertEquals("Lowest-ping optimization must swap UP->UP without setDown", 0, backend.setDownCalls)
+
+        val mem = store.getNetworkMemory()["cell:28601"]
+        assertEquals("162.159.193.1:2408", mem?.endpoint)
+        assertEquals(DpiPreset.LIGHT, mem?.preset)
+    }
+
+    @Test
+    fun findLowestPingRouteRestoresOriginalEndpointWhenAllMeasurementsFail() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        store.updateSettings { it.copy(speedBoostPreset = SpeedBoostPreset.GAMING) }
+        val backend = FakeBackend(
+            workingEndpoints = setOf(
+                "162.159.192.1:2408",
+                "162.159.193.1:2408",
+                "162.159.195.1:2408",
+                "188.114.96.1:2408",
+            ),
+            yieldOnSuspend = true,
+        )
+        val api = FakeWarpApi(
+            rttProvider = { throw IOException("Transient measurement failure") },
+        )
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = api,
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+
+        manager.connect()
+        advanceUntilIdle()
+        assertEquals("162.159.192.1:2408", (manager.state.value.status as TunnelStatus.Connected).activeEndpoint)
+
+        manager.findLowestPingRoute()
+        advanceUntilIdle()
+
+        val connected = manager.state.value.status as? TunnelStatus.Connected
+        assertNotNull(connected)
+        assertEquals("162.159.192.1:2408", connected?.activeEndpoint)
+        assertEquals("162.159.192.1:2408", backend.currentEndpoint)
+        assertNull(manager.state.value.pingOptimization)
+        assertEquals(0, backend.setDownCalls)
     }
 }

@@ -45,6 +45,8 @@ class TunnelManager(
     private val networkChangeLock = Any()
     @Volatile
     private var currentOpJob: Job? = null
+    @Volatile
+    private var restoreOnOptimizeCancel: Boolean = false
     private var networkChangeJob: Job? = null
     private var pendingNetworkKey: String? = null
     private var networkObserverHandle: AutoCloseable? = null
@@ -120,12 +122,14 @@ class TunnelManager(
     }
 
     fun connect(forcedNetworkKey: String? = null) {
+        restoreOnOptimizeCancel = false
         enqueueOp {
             connectInternal(forcedNetworkKey = forcedNetworkKey)
         }
     }
 
     fun disconnect() {
+        restoreOnOptimizeCancel = false
         synchronized(networkChangeLock) {
             pendingNetworkKey = null
             networkChangeJob?.cancel()
@@ -157,6 +161,34 @@ class TunnelManager(
         scope.launch(ioDispatcher) {
             if (_state.value.status !is TunnelStatus.Connected) return@launch
             runVerificationInternal()
+        }
+    }
+
+    fun measureLiveRtt() {
+        scope.launch(ioDispatcher) {
+            val snapshot = _state.value
+            if (snapshot.status !is TunnelStatus.Connected || snapshot.pingOptimization != null) return@launch
+            runRttMeasurementInternal(samples = 5)
+        }
+    }
+
+    fun cancelPingOptimization() {
+        if (_state.value.pingOptimization == null) return
+        restoreOnOptimizeCancel = true
+        synchronized(opJobLock) {
+            currentOpJob?.cancel()
+        }
+    }
+
+    fun findLowestPingRoute() {
+        val snapshot = _state.value
+        val connected = snapshot.status as? TunnelStatus.Connected ?: return
+        if (!snapshot.isBuiltinWarp) return
+        if (snapshot.pingOptimization != null) return
+
+        restoreOnOptimizeCancel = false
+        enqueueOp {
+            findLowestPingRouteInternal(connected)
         }
     }
 
@@ -585,6 +617,9 @@ class TunnelManager(
             } else {
                 runVerificationInternal()
             }
+            if (settings.speedBoostPreset == SpeedBoostPreset.GAMING) {
+                measureLiveRtt()
+            }
             return
         }
 
@@ -747,6 +782,235 @@ class TunnelManager(
         }.onFailure { err ->
             logStore.log("VERIFY", "Doğrulama alınamadı: ${err.message}")
             _state.update { it.copy(traceLoading = false) }
+        }
+    }
+
+    private suspend fun runRttMeasurementInternal(samples: Int = 5) {
+        val currentConnected = _state.value.status as? TunnelStatus.Connected ?: return
+        _state.update { it.copy(rttLoading = true) }
+        try {
+            val rtt = warpApi.measureRtt(samples = samples)
+            if (_state.value.pingOptimization != null) {
+                _state.update { it.copy(rttLoading = false) }
+                return
+            }
+            val latestConnected = _state.value.status as? TunnelStatus.Connected
+            if (latestConnected == null || latestConnected.activeEndpoint != currentConnected.activeEndpoint) {
+                _state.update { it.copy(rttLoading = false) }
+                return
+            }
+            val enriched = rtt.copy(endpoint = currentConnected.activeEndpoint)
+            val coloLabel = enriched.colo.ifBlank { "CF" }
+            logStore.log(
+                "PING",
+                "Cloudflare ($coloLabel) gecikmesi: ${enriched.medianMs} ms (±${enriched.jitterMs} ms, min=${enriched.minMs}, max=${enriched.maxMs}) [${enriched.endpoint}]",
+            )
+            _state.update { it.copy(rtt = enriched, rttLoading = false) }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(rttLoading = false) }
+            throw e
+        } catch (err: Exception) {
+            logStore.log("PING", "Gecikme ölçümü alınamadı: ${err.message}")
+            _state.update { it.copy(rttLoading = false) }
+        }
+    }
+
+    private suspend fun findLowestPingRouteInternal(initialConnected: TunnelStatus.Connected) {
+        val latestConnected = _state.value.status as? TunnelStatus.Connected ?: return
+        if (!_state.value.isBuiltinWarp) return
+
+        val settings = store.getSettings()
+        val tuning = settings.effectiveTuning()
+        val identity = store.getWarpIdentity() ?: return
+        val originalEndpoint = latestConnected.activeEndpoint
+        val originalPreset = latestConnected.activePreset ?: tuning.effectivePreferredDpi
+        val networkKey = latestConnected.networkKey
+        val candidates = FallbackPlanner.gamingProbeEndpoints(originalEndpoint)
+        if (candidates.isEmpty()) return
+
+        val probeTimeoutMs = (watchdogTimeoutMs ?: tuning.watchdogTimeoutMs).coerceAtMost(2_500L)
+        val probePollMs = watchdogPollMs ?: tuning.watchdogPollMs
+        val preferredProbePreset = DpiPreset.LIGHT.cappedAt(tuning.maxDpiPreset)
+
+        data class ProbeWinner(
+            val endpoint: String,
+            val preset: DpiPreset,
+            val rtt: RttMeasurement,
+        )
+
+        var lastAppliedEndpoint = originalEndpoint
+        var lastAppliedPreset = originalPreset
+        val measured = mutableListOf<ProbeWinner>()
+
+        suspend fun swapTo(endpoint: String, preset: DpiPreset): Boolean {
+            val confText = PerdeConfigCodec.buildWarpRuntimeConf(
+                identity = identity,
+                endpoint = endpoint,
+                dpiPreset = preset,
+                settings = settings,
+            )
+            val config = PerdeConfigCodec.parseToAwgConfig(
+                confText = confText,
+                excludedPackages = settings.excludedPackages,
+                selfPackageName = selfPackageName,
+                appSplitMode = settings.appSplitMode,
+                includedPackages = settings.includedPackages,
+            )
+            val startMs = System.currentTimeMillis()
+            // Record target BEFORE setUp so cancellation mid-setUp still knows to restore original route.
+            lastAppliedEndpoint = endpoint
+            lastAppliedPreset = preset
+            backend.setUp(
+                name = TUNNEL_NAME,
+                config = config,
+                isMetered = tuning.forceMetered,
+            )
+            val probeDeferred = if (tuning.keepaliveSec == 0) {
+                scope.async(ioDispatcher) {
+                    runCatching { warpApi.fetchTrace() }.getOrNull()
+                }
+            } else {
+                null
+            }
+            return try {
+                waitForTunnelHandshakeOrRx(
+                    attemptStartMs = startMs,
+                    timeoutMs = probeTimeoutMs,
+                    pollMs = probePollMs,
+                )
+            } finally {
+                probeDeferred?.cancel()
+            }
+        }
+
+        suspend fun safeSwap(endpoint: String, preset: DpiPreset): Boolean {
+            return try {
+                swapTo(endpoint, preset)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        logStore.log(
+            "PING_OPT",
+            "En düşük pingli yol aranıyor (${candidates.size} Cloudflare aralığı, başlangıç DPI: $preferredProbePreset)...",
+        )
+
+        try {
+            for ((idx, endpoint) in candidates.withIndex()) {
+                _state.update {
+                    it.copy(
+                        pingOptimization = PingOptimizationProgress(
+                            currentIndex = idx + 1,
+                            totalCandidates = candidates.size,
+                            testingEndpoint = endpoint,
+                        ),
+                    )
+                }
+
+                // Prefer LIGHT DPI to eliminate rekey jitter spikes; fall back to originalPreset if ISP blocks LIGHT.
+                var usedPreset = preferredProbePreset
+                var ready = safeSwap(endpoint, usedPreset)
+                if (!ready && originalPreset.ordinal > preferredProbePreset.ordinal) {
+                    usedPreset = originalPreset.cappedAt(tuning.maxDpiPreset)
+                    ready = safeSwap(endpoint, usedPreset)
+                }
+                if (!ready) {
+                    logStore.log("PING_OPT", "Deneme ${idx + 1}/${candidates.size}: $endpoint yanıt vermedi.")
+                    continue
+                }
+
+                val rtt = try {
+                    warpApi.measureRtt(samples = 3)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (rtt != null) {
+                    val enriched = rtt.copy(endpoint = endpoint)
+                    measured += ProbeWinner(endpoint = endpoint, preset = usedPreset, rtt = enriched)
+                    logStore.log(
+                        "PING_OPT",
+                        "Deneme ${idx + 1}/${candidates.size}: $endpoint ($usedPreset) -> ${enriched.medianMs} ms (±${enriched.jitterMs} ms, ${enriched.colo.ifBlank { "CF" }})",
+                    )
+                }
+            }
+
+            val best = measured.minWithOrNull(compareBy<ProbeWinner>({ it.rtt.medianMs }, { it.rtt.jitterMs }))
+            if (best == null) {
+                val restored = if (lastAppliedEndpoint != originalEndpoint || lastAppliedPreset != originalPreset) {
+                    safeSwap(originalEndpoint, originalPreset)
+                } else {
+                    true
+                }
+                _state.update { it.copy(pingOptimization = null) }
+                if (!restored) {
+                    logStore.log("PING_OPT", "Ölçüm başarısız ve önceki yol yanıt vermedi; yeniden bağlanılıyor.")
+                    connectInternal(forcedNetworkKey = networkKey)
+                } else {
+                    logStore.log("PING_OPT", "Ölçüm tamamlanamadı; mevcut yol korundu ($originalEndpoint).")
+                }
+                return
+            }
+
+            val finalReady = if (lastAppliedEndpoint != best.endpoint || lastAppliedPreset != best.preset) {
+                safeSwap(best.endpoint, best.preset)
+            } else {
+                true
+            }
+            if (!finalReady) {
+                logStore.log("PING_OPT", "Seçilen yol (${best.endpoint}) son geçişte yanıt vermedi; önceki yola dönülüyor.")
+                val restored = safeSwap(originalEndpoint, originalPreset)
+                _state.update { it.copy(pingOptimization = null) }
+                if (!restored) {
+                    connectInternal(forcedNetworkKey = networkKey)
+                }
+                return
+            }
+
+            val nowMs = System.currentTimeMillis()
+            store.saveWorkingEndpoint(
+                networkKey = networkKey,
+                record = WorkingEndpointRecord(
+                    endpoint = best.endpoint,
+                    preset = best.preset,
+                    lastSuccessEpochMs = nowMs,
+                ),
+            )
+            val coloLabel = best.rtt.colo.ifBlank { "CF" }
+            logStore.log(
+                "PING_OPT",
+                "En düşük pingli yol seçildi: ${best.endpoint} (${best.preset}) • Cloudflare ($coloLabel): ${best.rtt.medianMs} ms (±${best.rtt.jitterMs} ms)",
+            )
+            updateState { current ->
+                val curConn = current.status as? TunnelStatus.Connected ?: initialConnected
+                current.copy(
+                    status = curConn.copy(
+                        activeEndpoint = best.endpoint,
+                        activePreset = best.preset,
+                    ),
+                    rtt = best.rtt,
+                    rttLoading = false,
+                    pingOptimization = null,
+                    trace = current.trace?.copy(colo = best.rtt.colo.ifBlank { current.trace.colo }),
+                )
+            }
+            if (best.endpoint != originalEndpoint) {
+                refreshVerification()
+            }
+        } catch (e: CancellationException) {
+            if (restoreOnOptimizeCancel && (lastAppliedEndpoint != originalEndpoint || lastAppliedPreset != originalPreset)) {
+                withContext(NonCancellable) {
+                    runCatching { swapTo(originalEndpoint, originalPreset) }
+                    logStore.log("PING_OPT", "Ping testi iptal edildi; önceki yol geri yüklendi ($originalEndpoint).")
+                }
+            }
+            restoreOnOptimizeCancel = false
+            _state.update { it.copy(pingOptimization = null) }
+            throw e
         }
     }
 

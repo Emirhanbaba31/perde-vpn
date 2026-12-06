@@ -100,6 +100,9 @@ fun HomeScreen(
     onDisconnect: () -> Unit,
     onCancelConnecting: () -> Unit,
     onRefreshVerification: () -> Unit,
+    onMeasureLiveRtt: () -> Unit,
+    onFindLowestPingRoute: () -> Unit,
+    onCancelPingOptimization: () -> Unit,
     onSampleLiveStats: suspend () -> Unit,
     onSelectDpiPreset: (DpiPreset) -> Unit,
     onSelectDataSaverPreset: (DataSaverPreset) -> Unit,
@@ -406,6 +409,9 @@ fun HomeScreen(
                 onCopyMessage("Maskelenmiş IP kopyalandı.")
             },
             onRefreshVerification = onRefreshVerification,
+            onMeasureLiveRtt = onMeasureLiveRtt,
+            onFindLowestPingRoute = onFindLowestPingRoute,
+            onCancelPingOptimization = onCancelPingOptimization,
         )
 
         Spacer(Modifier.height(14.dp))
@@ -545,6 +551,9 @@ private fun PrivacyVerificationCard(
     onToggleRevealIp: () -> Unit,
     onCopyIp: (String) -> Unit,
     onRefreshVerification: () -> Unit,
+    onMeasureLiveRtt: () -> Unit,
+    onFindLowestPingRoute: () -> Unit,
+    onCancelPingOptimization: () -> Unit,
 ) {
     val isConnected = tunnelState.status is TunnelStatus.Connected
     val trace = tunnelState.trace
@@ -685,6 +694,108 @@ private fun PrivacyVerificationCard(
                 speed = "${formatBytes(tunnelState.txBytesPerSec)}/sn",
                 accent = PerdeColors.TextPrimary,
             )
+        }
+
+        if (isConnected && tunnelState.isBuiltinWarp) {
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = PerdeColors.HairlineBorder)
+            Spacer(Modifier.height(10.dp))
+
+            val rtt = tunnelState.rtt
+            val pingOpt = tunnelState.pingOptimization
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            rtt != null -> {
+                                val pop = rtt.colo.ifBlank { "CF" }
+                                "Cloudflare ($pop) gecikmesi: ${rtt.medianMs} ms · ±${rtt.jitterMs} ms"
+                            }
+                            tunnelState.rttLoading -> "Tünel gecikmesi ölçülüyor..."
+                            else -> "Cloudflare tünel gecikmesi ölçülmedi"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rtt != null) PerdeColors.EmeraldBright else PerdeColors.TextSecondary,
+                    )
+                    if (rtt != null) {
+                        Text(
+                            text = "Gerçek oyun pingi = bu değer + Cloudflare → oyun sunucusu mesafesi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PerdeColors.TextMuted,
+                        )
+                    }
+                }
+                if (pingOpt == null) {
+                    TextButton(
+                        enabled = !tunnelState.rttLoading,
+                        onClick = onMeasureLiveRtt,
+                    ) {
+                        Text(
+                            text = if (tunnelState.rttLoading) "Ölçülüyor" else "Ping Ölç",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PerdeColors.EmeraldBright,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            if (pingOpt != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PerdeColors.SurfaceElevated)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = PerdeColors.EmeraldBright,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Yol taranıyor (${pingOpt.currentIndex}/${pingOpt.totalCandidates}) • ${pingOpt.testingEndpoint}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PerdeColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = onCancelPingOptimization) {
+                        Text("İptal", style = MaterialTheme.typography.labelMedium, color = PerdeColors.AmberConnecting)
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    enabled = !tunnelState.rttLoading,
+                    onClick = onFindLowestPingRoute,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        tint = PerdeColors.EmeraldBright,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "En Düşük Pingli Yolu Bul (Maç Öncesi)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PerdeColors.TextPrimary,
+                    )
+                }
+            }
         }
     }
 }
@@ -871,9 +982,9 @@ fun SpeedBoostPickerDialog(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (dataSaverActive) {
-                        "Not: Veri Tasarrufu açıkken DNS, DPI tavanı ve keepalive önceliği Veri Tasarrufu'nda kalır; hızlı zaman aşımı ve ağ geçiş kurtarma süreleri her zaman uygulanır."
+                        "Not: Veri Tasarrufu açıkken DNS (AdGuard), DPI tavanı ve keepalive önceliği Veri Tasarrufu'nda kalır. Oyun oynarken AdGuard bazı oyun giriş/anti-cheat alanlarını engelleyebilir, Maksimum tasarruf ise keepalive'ı kapattığı için lobide beklerken bağlantıyı düşürebilir."
                     } else {
-                        "Not: Gerçek ağ parametrelerini (el sıkışma zaman aşımı, ağ geçiş tepkisi, 1.1.1.1 DNS, hafif DPI başlangıcı ve keepalive) optimize eder. Bağlantı süresi ana ekranda ve günlükte ölçülür."
+                        "Not: Gerçek ağ parametrelerini optimize eder. Doğrudan ISP rotası daha hızlı olan oyunlarda en düşük doğal ping için oyunu 'Uygulama Yönlendirme' ile tünel dışında bırakabilirsin."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = PerdeColors.TextMuted,
@@ -1064,6 +1175,7 @@ fun speedBoostPresetLabel(preset: SpeedBoostPreset): String = when (preset) {
     SpeedBoostPreset.BALANCED -> "Dengeli"
     SpeedBoostPreset.FAST -> "Hızlı"
     SpeedBoostPreset.TURBO -> "Turbo"
+    SpeedBoostPreset.GAMING -> "Oyun"
 }
 
 fun speedBoostPresetSummary(preset: SpeedBoostPreset): String = when (preset) {
@@ -1071,6 +1183,7 @@ fun speedBoostPresetSummary(preset: SpeedBoostPreset): String = when (preset) {
     SpeedBoostPreset.BALANCED -> "1.1.1.1 DNS + hızlı el sıkışma kontrolü"
     SpeedBoostPreset.FAST -> "1.1.1.1 + hafif DPI başlangıcı + hızlı geçiş"
     SpeedBoostPreset.TURBO -> "En hızlı geçiş + 15sn sıcak keepalive"
+    SpeedBoostPreset.GAMING -> "Stabil minimum ping • düşük rekey jitter + maç koruma"
 }
 
 fun speedBoostPresetDescription(preset: SpeedBoostPreset): String = when (preset) {
@@ -1085,6 +1198,9 @@ fun speedBoostPresetDescription(preset: SpeedBoostPreset): String = when (preset
 
     SpeedBoostPreset.TURBO ->
         "En agresif tepki süreleri (3.0 sn zaman aşımı, 0.75 sn ağ geçişi), Hafif DPI başlangıcı, 1.1.1.1 DNS ve 15 sn keepalive ile mobil/NAT kopma gecikmelerini azaltır."
+
+    SpeedBoostPreset.GAMING ->
+        "Oyun içi 2 dakikalık anahtar yenileme (rekey) ping sıçramalarını önlemek için Hafif DPI (Jc=4) ile başlar, 1.1.1.1 DNS ve 15 sn keepalive kullanır, kısa ağ dalgalanmalarında maç ortası gereksiz kopmayı önler (2.5 sn eşik). Bağlanınca gecikme ve jitter'ı ölçer; ana ekrandan 'En Düşük Pingli Yolu Bul' ile en yakın Cloudflare (örn. IST) aralığı seçilebilir."
 }
 
 fun dataSaverPresetLabel(preset: DataSaverPreset): String = when (preset) {

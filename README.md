@@ -12,7 +12,7 @@ En son derlenmiş `.apk` dosyalarını **Releases** sayfasından doğrudan telef
 
 - **Tek Dokunuşla Sunucusuz Gizlilik:** Hesap veya sunucu kurmadan arka planda otomatik anonim Cloudflare WARP kaydı (Kilitli Mod ve DNS engellerine karşı IP yedekli).
 - **AmneziaWG DPI Koruması & Akıllı Kurtarma:** Türkiye'deki ISP/operatör kısıtlamalarına karşı 6 adımlı otomatik IPv4 + IPv6 endpoint ve DPI preset kurtarma.
-- **4 Kademeli İnternet Hızlandırma:** Kapalı / Dengeli / Hızlı / Turbo profilleriyle daha hızlı el sıkışma zaman aşımı, hızlı ağ geçiş kurtarması, Cloudflare 1.1.1.1 önceliği, hafif DPI başlangıcı ve Turbo'da 15sn sıcak keepalive (gerçek bağlantı süresi ölçümüyle).
+- **5 Kademeli İnternet Hızlandırma & Oyun Profili:** Kapalı / Dengeli / Hızlı / Turbo / **Oyun (Stabil Minimum Ping)** profilleri, tünel içi gerçek medyan gecikme + jitter (`ms · ±ms`) ölçümü ve kesintisiz `UP → UP` geçişli **"En Düşük Pingli Yolu Bul"** Cloudflare aralık tarayıcısı.
 - **5 Kademeli Veri Tasarrufu:** AdGuard reklam engelleyici DNS, metered işareti ve akıllı keepalive kontrolü.
 - **PC için WARP Paketi:** Telefon kimliğinden ayrı izole PC WARP kimliğiyle resmi imzalı AmneziaWG for Windows için 3 yedekli `.conf` paketi.
 - **Ağ Hafızası:** Konum izni istemeden Wi-Fi ve mobil operatörlere göre en hızlı yolu hatırlar.

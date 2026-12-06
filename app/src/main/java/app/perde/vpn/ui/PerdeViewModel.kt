@@ -105,6 +105,9 @@ class PerdeViewModel(
     fun disconnect() = container.tunnelManager.disconnect()
     fun cancelConnecting() = container.tunnelManager.cancelConnecting()
     fun refreshVerification() = container.tunnelManager.refreshVerification()
+    fun measureLiveRtt() = container.tunnelManager.measureLiveRtt()
+    fun findLowestPingRoute() = container.tunnelManager.findLowestPingRoute()
+    fun cancelPingOptimization() = container.tunnelManager.cancelPingOptimization()
     suspend fun sampleLiveStats() = container.tunnelManager.sampleLiveStats()
 
     fun selectProfile(profileId: String) {

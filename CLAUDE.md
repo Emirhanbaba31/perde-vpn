@@ -5,7 +5,7 @@
 ## Authoritative Pointers
 - **Design spec (user-approved):** `docs/superpowers/specs/2026-11-28-perde-android-vpn-design.md` — read before changing architecture, UX flows, or privacy promises.
 - **Implementation plan:** `docs/superpowers/plans/2026-11-28-perde-android-vpn.md` — read for module boundaries and test coverage map.
-- **GitHub & Releases:** `https://github.com/Emirhanbaba31/perde-vpn` (current release: `v1.4.0`, R8-minified signed release APKs `Perde-v1.4.0-arm64-v8a.apk` & `Perde-v1.4.0-universal.apk`).
+- **GitHub & Releases:** `https://github.com/Emirhanbaba31/perde-vpn` (current release: `v1.5.0`, R8-minified signed release APKs `Perde-v1.5.0-arm64-v8a.apk` & `Perde-v1.5.0-universal.apk`).
 
 ## Local Machine & Build Gotchas
 - **No NDK installed** (JDK 21, Android SDK 36, Build-Tools 35/36, Gradle 8.14.3). Keep using prebuilt Maven AARs (`amneziawg-android:2.3.7` bundles `libam-go.so`).
@@ -43,9 +43,9 @@
    - `app/proguard-rules.pro` keeps `AbstractBackend.vpnService` for R8 reflection (`isAlwaysOn`, `isLockdownEnabled`, `protectSocket`).
    - Zero analytics/telemetry, zero location permission, zero camera permission, no continuous idle animations.
 
-## Current State (Android v1.4.0 — 2026-12-06)
-- **Android (`:app`):** `v1.4.0` complete — builds on 5-tier Data Saver (`v1.1.0`), **PC için WARP Paketi** (`v1.2.0`), and tunnel hardening (`v1.3.0`) with:
-  - **Joint Antigravity + Claude Opus 5.5 Audit Fixes:**
+## Current State (Android v1.5.0 — 2026-12-06)
+- **Android (`:app`):** `v1.5.0` complete — builds on `v1.4.0` with **Gaming Profile (`SpeedBoostPreset.GAMING`)**, honest in-tunnel RTT/jitter measurement (`WarpApiClient.measureRtt`), atomic `UP -> UP` lowest-ping Cloudflare range finder (`TunnelManager.findLowestPingRoute`), and `coerceInputValues = true` in `PerdeRepository` (co-designed and cross-reviewed with Claude Opus 5.5).
+  - **Joint Antigravity + Claude Opus 5.5 Audit Fixes (`v1.4.0`):**
     - Fixed critical `networkChangeJob` self-cancellation during Wi-Fi↔cellular recovery (`connect(forcedNetworkKey)` via serialized `opJob`).
     - Wired `AmneziaGoBackendAdapter.SimpleTunnel.onStateChange(DOWN)` -> `TunnelManager` (`opMutex`-guarded) so external OS / competing-VPN revocation transitions UI, notification, and QS Tile to `Error` immediately without false triggers on atomic `UP->UP` swaps.
     - Moved live stats sampling and bounded (64 KB) `.conf` file import onto `Dispatchers.IO`; surfaced Keystore decryption failures via `PerdeRepository.decryptFailureCount` + deduplicated log + buffered one-time snackbar while preserving encrypted custom profiles on disk.

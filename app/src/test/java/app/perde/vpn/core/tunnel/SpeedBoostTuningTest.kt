@@ -110,4 +110,51 @@ class SpeedBoostTuningTest {
         assertEquals(DpiPreset.AGGRESSIVE, attempts.first().preset)
         assertFalse(attempts.first().endpoint.startsWith("["))
     }
+
+    @Test
+    fun gamingPresetUsesLightDpiStartWarmKeepaliveAntiFlapAndFastDns() {
+        val settings = AppSettings(
+            dpiPreset = DpiPreset.BALANCED,
+            dataSaverPreset = DataSaverPreset.OFF,
+            speedBoostPreset = SpeedBoostPreset.GAMING,
+            dnsPreset = DnsPreset.ADGUARD,
+        )
+        val tuning = settings.effectiveTuning()
+
+        assertEquals(DpiPreset.LIGHT, tuning.effectivePreferredDpi)
+        assertEquals(15, tuning.keepaliveSec)
+        assertEquals(DnsPreset.CLOUDFLARE_FAST.servers, tuning.dnsServers)
+        assertTrue(tuning.dnsOverriddenBySpeedBoost)
+        assertEquals(3_000L, tuning.watchdogTimeoutMs)
+        assertEquals(2_500L, tuning.networkSwitchDebounceMs)
+        assertEquals(4_000L, tuning.networkStallCheckMs)
+    }
+
+    @Test
+    fun gamingProbeEndpointsPreservesActivePortAcrossFourDistinctRanges() {
+        val candidates = FallbackPlanner.gamingProbeEndpoints("162.159.193.1:500")
+        assertEquals(4, candidates.size)
+        assertEquals("162.159.193.1:500", candidates.first())
+        assertTrue(candidates.all { it.endsWith(":500") })
+        assertEquals(4, candidates.map { it.substringBefore(":") }.toSet().size)
+
+        val ipv6Fallback = FallbackPlanner.gamingProbeEndpoints(FallbackPlanner.IPV6_FALLBACK_ENDPOINT)
+        assertEquals(4, ipv6Fallback.size)
+        assertTrue(ipv6Fallback.all { it.endsWith(":2408") })
+    }
+
+    @Test
+    fun rttStatsComputesMedianAndMadJitterAccurately() {
+        val stats = app.perde.vpn.core.warp.WarpApiClient.computeRttStats(
+            timings = listOf(42L, 28L, 31L, 30L, 95L),
+            colo = "IST",
+            endpoint = "162.159.193.1:2408",
+        )
+        assertEquals(31L, stats.medianMs)
+        assertEquals(3L, stats.jitterMs)
+        assertEquals(28L, stats.minMs)
+        assertEquals(95L, stats.maxMs)
+        assertEquals(5, stats.sampleCount)
+        assertEquals("IST", stats.colo)
+    }
 }

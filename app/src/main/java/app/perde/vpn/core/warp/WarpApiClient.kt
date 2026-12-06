@@ -1,5 +1,6 @@
 package app.perde.vpn.core.warp
 
+import app.perde.vpn.core.tunnel.RttMeasurement
 import app.perde.vpn.core.tunnel.TraceResult
 import app.perde.vpn.core.tunnel.WarpIdentity
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,7 @@ interface WarpApi {
     suspend fun applyLicense(identity: WarpIdentity, licenseKey: String): WarpIdentity
     suspend fun deleteRegistration(identity: WarpIdentity) = Unit
     suspend fun fetchTrace(): TraceResult
+    suspend fun measureRtt(samples: Int = 5): RttMeasurement
 }
 
 private class ProtectedSocketFactory(
@@ -262,6 +264,45 @@ class WarpApiClient(
         throw lastError ?: IOException("Gizlilik doğrulaması alınamadı")
     }
 
+    override suspend fun measureRtt(samples: Int): RttMeasurement = withContext(Dispatchers.IO) {
+        val count = samples.coerceIn(3, 7)
+        val url = TRACE_URLS.first()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Perde/1.0")
+            .get()
+            .build()
+
+        // 1 warm-up request establishes TLS/HTTP2 connection inside the tunnel so timed samples
+        // measure steady-state round-trip latency rather than initial TLS handshake cost.
+        var colo = ""
+        traceClient.newCall(request).awaitResponse().use { warm ->
+            if (!warm.isSuccessful) {
+                throw IOException("Gecikme ölçümü başarısız (HTTP ${warm.code})")
+            }
+            val parsed = WarpParsers.parseTraceResponse(warm.body.string())
+            colo = parsed.colo
+        }
+
+        val timings = ArrayList<Long>(count)
+        repeat(count) {
+            val startNs = System.nanoTime()
+            traceClient.newCall(request).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("Gecikme ölçümü başarısız (HTTP ${resp.code})")
+                }
+                val body = resp.body.string()
+                if (colo.isBlank()) {
+                    colo = WarpParsers.parseTraceResponse(body).colo
+                }
+            }
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            timings += elapsedMs
+        }
+
+        computeRttStats(timings = timings, colo = colo)
+    }
+
     private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
@@ -295,5 +336,22 @@ class WarpApiClient(
             "https://1.1.1.1/cdn-cgi/trace",
             "https://www.cloudflare.com/cdn-cgi/trace",
         )
+
+        internal fun computeRttStats(timings: List<Long>, colo: String, endpoint: String = ""): RttMeasurement {
+            require(timings.isNotEmpty()) { "RTT timings must not be empty" }
+            val sorted = timings.sorted()
+            val median = sorted[sorted.size / 2]
+            val absDeviations = sorted.map { kotlin.math.abs(it - median) }.sorted()
+            val madJitter = absDeviations[absDeviations.size / 2]
+            return RttMeasurement(
+                medianMs = median,
+                jitterMs = madJitter,
+                minMs = sorted.first(),
+                maxMs = sorted.last(),
+                sampleCount = sorted.size,
+                colo = colo,
+                endpoint = endpoint,
+            )
+        }
     }
 }

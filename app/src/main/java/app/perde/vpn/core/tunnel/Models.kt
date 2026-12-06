@@ -100,6 +100,15 @@ enum class SpeedBoostPreset(
         preferFastDns = true,
         startWithLightDpi = true,
     ),
+    GAMING(
+        watchdogTimeoutMs = 3_000L,
+        watchdogPollMs = 150L,
+        networkSwitchDebounceMs = 2_500L,
+        networkStallCheckMs = 4_000L,
+        keepaliveSec = 15,
+        preferFastDns = true,
+        startWithLightDpi = true,
+    ),
 }
 
 data class EffectiveTuning(
@@ -266,6 +275,22 @@ data class TraceResult(
     val loc: String,
 )
 
+data class RttMeasurement(
+    val medianMs: Long,
+    val jitterMs: Long,
+    val minMs: Long,
+    val maxMs: Long,
+    val sampleCount: Int,
+    val colo: String,
+    val endpoint: String = "",
+)
+
+data class PingOptimizationProgress(
+    val currentIndex: Int,
+    val totalCandidates: Int,
+    val testingEndpoint: String,
+)
+
 data class TunnelStats(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
@@ -301,6 +326,9 @@ data class TunnelUiState(
     val activeProfileName: String = "Otomatik WARP",
     val trace: TraceResult? = null,
     val traceLoading: Boolean = false,
+    val rtt: RttMeasurement? = null,
+    val rttLoading: Boolean = false,
+    val pingOptimization: PingOptimizationProgress? = null,
     val stats: TunnelStats = TunnelStats(),
     val rxBytesPerSec: Long = 0L,
     val txBytesPerSec: Long = 0L,
