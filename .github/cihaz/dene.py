@@ -1,0 +1,141 @@
+"""Emülatörde uçtan uca deneme: kur, bağlan, reklam adreslerini sor, ekranları gez."""
+import re, subprocess, sys, time, xml.etree.ElementTree as ET
+from pathlib import Path
+
+PKT = "app.perde.vpn"
+CIKTI = Path("goruntuler"); CIKTI.mkdir(exist_ok=True)
+hatalar = []
+
+
+def adb(*a, zaman=60):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=zaman)
+    return (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+def sh(k, zaman=60):
+    return adb("shell", k, zaman=zaman)
+
+
+def cek(ad):
+    r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+    (CIKTI / f"{ad}.png").write_bytes(r.stdout)
+
+
+def agac():
+    for _ in range(4):
+        sh("uiautomator dump /sdcard/u.xml")
+        try:
+            return ET.fromstring(subprocess.run(["adb", "exec-out", "cat", "/sdcard/u.xml"], capture_output=True, timeout=30).stdout)
+        except ET.ParseError:
+            time.sleep(1)
+    return ET.fromstring("<x/>")
+
+
+def bul(yazi):
+    for n in agac().iter("node"):
+        if yazi in n.get("text", "") or yazi in n.get("content-desc", ""):
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+            return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def dokun(yazi, bekle=1.8, sart=True):
+    k = bul(yazi)
+    if not k:
+        if sart:
+            hatalar.append(f"'{yazi}' ekranda yok")
+        return False
+    sh(f"input tap {k[0]} {k[1]}")
+    time.sleep(bekle)
+    return True
+
+
+def denetle(ad, tamam, bilgi=""):
+    print(("GECTI " if tamam else "KALDI ") + ad, bilgi, flush=True)
+    if not tamam:
+        hatalar.append(ad)
+
+
+def ip(ad):
+    c = sh(f"ping -c1 -W2 {ad}", 20)
+    m = re.search(r"PING \S+ \(([^)]+)\)", c)
+    return m.group(1) if m else c.strip()[:80]
+
+
+print(adb("install", "-r", "-g", sys.argv[1], zaman=180))
+sh(f"appops set {PKT} ACTIVATE_VPN allow")
+sh("settings put global heads_up_notifications_enabled 0")
+adb("logcat", "-c")
+sh(f"am start -W -n {PKT}/.MainActivity")
+time.sleep(5)
+cek("1-kapali")
+denetle("açılış", bul("Bağlan") is not None)
+
+dokun("Bağlan", 0.5)
+cek("2-baglaniyor")
+bagli = False
+for _ in range(12):
+    time.sleep(3)
+    if bul("Bağlantıyı kes"):
+        bagli = True
+        break
+denetle("WARP bağlantısı", bagli)
+if bagli:
+    # Listeler tünelden iner.
+    for _ in range(12):
+        if "adres yüklendi" in sh(f"run-as {PKT} ls files/listeler") or "doh.txt" in sh(f"run-as {PKT} ls files/listeler"):
+            break
+        time.sleep(3)
+    time.sleep(6)
+    print(sh(f"run-as {PKT} ls -la files/listeler"))
+    for ad in ("googleads.g.doubleclick.net", "app-measurement.com", "ads.unity3d.com"):
+        a = ip(ad)
+        denetle(f"engellendi: {ad}", a in ("0.0.0.0", "127.0.0.1", "::"), a)
+    for ad in ("example.com", "wikipedia.org"):
+        a = ip(ad)
+        denetle(f"açık: {ad}", re.match(r"[1-9]", a) is not None and a != "0.0.0.0", a)
+    c = sh("toybox nc -w 4 1.1.1.1 853 </dev/null; echo kod=$?", 20)
+    denetle("DoT kapalı", "kod=0" not in c, c.strip()[-60:])
+    time.sleep(1)
+    cek("3-bagli")
+    for i in range(3):
+        sh(f"ping -c1 -W1 ad{i}.doubleclick.net")
+        time.sleep(0.4)
+    cek("4-carpma")
+
+for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı", "Gecikme"), ("Ayarlar", "Güncelleme"))):
+    if dokun(ekran, 2.5):
+        denetle(f"{ekran} ekranı", bul(metin) is not None)
+        cek(f"5-{i}-{ekran}")
+        sh("input swipe 500 1500 500 500 300")
+        time.sleep(1.5)
+        cek(f"5-{i}-{ekran}-b")
+        sh("input swipe 500 1500 500 500 300")
+        time.sleep(1.5)
+        cek(f"5-{i}-{ekran}-c")
+        sh("input keyevent BACK")
+        time.sleep(1.5)
+
+if dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 12):
+    cek("6-guncelle")
+    denetle("güncelleme sonuç verdi", any(bul(x) for x in ("Her şey güncel", "indiriliyor", "onayını")))
+sh("input keyevent BACK")
+time.sleep(1.5)
+sh("cmd statusbar expand-notifications")
+time.sleep(2)
+cek("7-bildirim")
+sh("cmd statusbar collapse")
+time.sleep(1)
+if bagli:
+    dokun("Bağlantıyı kes", 3)
+    denetle("bağlantı kesildi", bul("veya aşağı çek") is not None or bul("Kapalı") is not None)
+    cek("8-kesildi")
+
+gunluk = adb("logcat", "-d", "-v", "time", zaman=60)
+(CIKTI / "logcat.txt").write_text(gunluk, encoding="utf-8")
+for satir in gunluk.splitlines():
+    if re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal|RuntimeShader|SkSL", satir):
+        print(satir)
+denetle("çökme yok", not re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal", gunluk))
+print("\nSONUÇ:", "hepsi geçti" if not hatalar else hatalar)
+sys.exit(1 if hatalar else 0)

@@ -841,6 +841,7 @@ class TunnelManager(
         var lastAppliedEndpoint = originalEndpoint
         var lastAppliedPreset = originalPreset
         val measured = mutableListOf<ProbeWinner>()
+        val results = arrayOfNulls<Int>(candidates.size)
 
         suspend fun swapTo(endpoint: String, preset: DpiPreset): Boolean {
             val confText = PerdeConfigCodec.buildWarpRuntimeConf(
@@ -906,6 +907,7 @@ class TunnelManager(
                             currentIndex = idx + 1,
                             totalCandidates = candidates.size,
                             testingEndpoint = endpoint,
+                            results = results.toList(),
                         ),
                     )
                 }
@@ -932,6 +934,8 @@ class TunnelManager(
                 if (rtt != null) {
                     val enriched = rtt.copy(endpoint = endpoint)
                     measured += ProbeWinner(endpoint = endpoint, preset = usedPreset, rtt = enriched)
+                    results[idx] = enriched.medianMs.toInt()
+                    _state.update { s -> s.copy(pingOptimization = s.pingOptimization?.copy(results = results.toList())) }
                     logStore.log(
                         "PING_OPT",
                         "Deneme ${idx + 1}/${candidates.size}: $endpoint ($usedPreset) -> ${enriched.medianMs} ms (±${enriched.jitterMs} ms, ${enriched.colo.ifBlank { "CF" }})",

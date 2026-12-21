@@ -14,9 +14,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import app.perde.vpn.service.PerdeIntents
-import app.perde.vpn.ui.PerdeApp
+import app.perde.vpn.ui.KadifeApp
 import app.perde.vpn.ui.PerdeViewModel
-import app.perde.vpn.ui.theme.PerdeTheme
+import app.perde.vpn.ui.kadife.KadifeTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -49,8 +49,8 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            PerdeTheme {
-                PerdeApp(
+            KadifeTheme {
+                KadifeApp(
                     viewModel = viewModel,
                     onRequestConnect = { startConnectWithPermissionCheck() },
                 )

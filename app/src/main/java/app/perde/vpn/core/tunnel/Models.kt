@@ -293,6 +293,8 @@ data class PingOptimizationProgress(
     val currentIndex: Int,
     val totalCandidates: Int,
     val testingEndpoint: String,
+    /** Aday sırasıyla ölçülen gecikme; ölçülmeyen ya da yanıtsız olan null. */
+    val results: List<Int?> = emptyList(),
 )
 
 data class TunnelStats(

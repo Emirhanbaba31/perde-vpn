@@ -34,7 +34,7 @@ class NotificationHelper(
 
             is TunnelStatus.Connecting -> {
                 val notification = baseBuilder(
-                    title = "Perde • Bağlanıyor",
+                    title = "Bağlanıyor",
                     text = status.message,
                 ).setProgress(0, 0, true).build()
                 postNotificationSafely(manager, notification)
@@ -42,9 +42,9 @@ class NotificationHelper(
 
             is TunnelStatus.Connected -> {
                 val colo = state.trace?.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                val text = "${state.activeProfileName}$colo • Şifreli bağlantı aktif"
+                val text = "${state.activeProfileName}$colo, trafik şifreli"
                 val notification = baseBuilder(
-                    title = "Perde Kalkanı Aktif",
+                    title = "Bağlı",
                     text = text,
                 ).build()
                 postNotificationSafely(manager, notification)
@@ -96,7 +96,7 @@ class NotificationHelper(
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openPending)
-            .addAction(0, "Bağlantıyı Kes", disconnectPending)
+            .addAction(0, "Bağlantıyı kes", disconnectPending)
     }
 
     private fun canPostNotifications(): Boolean {
@@ -111,7 +111,7 @@ class NotificationHelper(
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Perde VPN Durumu",
+            "VPN durumu",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = "Aktif şifreli tünel bağlantısını gösterir."
