@@ -1,35 +1,85 @@
-# Perde — Session Handoff & Engineering Reference
+# Kadife — Session Handoff & Engineering Reference
 
-**Perde** (`app.perde.vpn`) is a serverless, high-speed, privacy-first Android VPN app built with Kotlin + Jetpack Compose + Material 3 (**Obsidian & Emerald** theme), powered by auto-registered Cloudflare WARP over AmneziaWG (`com.zaneschepke:amneziawg-android:2.3.7`).
+**Kadife** (formerly **Perde**, `app.perde.vpn`) is a serverless, privacy-first Android VPN app with on-device DNS ad/tracker filtering, built with Kotlin + Jetpack Compose + Material 3 (**Kadife** AGSL curtain UI, Bodoni Moda + Albert Sans variable fonts), powered by auto-registered Cloudflare WARP over a patched AmneziaWG core (`com.zaneschepke:amneziawg-android:2.3.7`).
+
+## Naming & Compatibility
+- User-facing app name is **Kadife** (`v2.0.0`, `versionCode = 7`, `targetSdk = 36`, `minSdk = 26`).
+- `applicationId` / `namespace` (`app.perde.vpn`), DataStore name (`perde_prefs_v1`), and core class names (`PerdeApplication`, `PerdeViewModel`, `PerdeRepository`, `PerdeConfigCodec`, `PerdeTileService`) intentionally stay unchanged to preserve in-place upgrades, existing encrypted DataStore data, and native JNI/socket bindings.
 
 ## Authoritative Pointers
-- **Design spec (user-approved):** `docs/superpowers/specs/2026-11-28-perde-android-vpn-design.md` — read before changing architecture, UX flows, or privacy promises.
-- **Implementation plan:** `docs/superpowers/plans/2026-11-28-perde-android-vpn.md` — read for module boundaries and test coverage map.
+- **Design reference:** `docs/design/kadife.html`
+- **Design spec:** `docs/superpowers/specs/2026-11-28-perde-android-vpn-design.md` — read before changing tunnel architecture, UX flows, or privacy promises.
 - **GitHub & Releases:** `https://github.com/Emirhanbaba31/perde-vpn`
-  - **Latest Release:** `v1.5.0` (`versionCode = 6`, `targetSdk = 36`, commit `b87e4b2`)
-  - **Signed R8 Release APKs:** `Perde-v1.5.0-arm64-v8a.apk` (11.51 MB) & `Perde-v1.5.0-universal.apk` (36.48 MB)
-  - **CI Workflow:** `.github/workflows/android-ci.yml` (`gradlew` committed with executable mode `100755`)
+  - **CI Workflows:**
+    - `.github/workflows/native.yml` (**Tunnel core**) — runs `native/derle.sh` for `test` (vet, `-race`, bench, 20s fuzz) and ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`; uploads `jni-<abi>` artifacts (`*.so`). Callable via `workflow_call`.
+    - `.github/workflows/android-ci.yml` (**Android CI**) — calls `native.yml`, downloads `jni-*` into `app/src/main/jniLibs`, then runs `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
+    - `.github/workflows/cihaz.yml` (**Device test**) — calls `native.yml`, merges `jni-*` into `app/src/main/jniLibs`, builds debug APK, runs `.github/cihaz/dene.py` on API `34` and `30` `x86_64` `google_apis` emulators (`pixel_6`, KVM). Verifies WARP connect, blocklist downloads, blocked domains resolving to `0.0.0.0`/`127.0.0.1`/`::`, DoT port 853 block, UI screens, update check, disconnect, and zero crashes/`RuntimeShader`/`SkSL` errors; uploads `goruntuler-<api>`.
+
+## On-Device DNS Filter Architecture
+- **Build & hook (`native/derle.sh`):** Clones `zaneschepke/amneziawg-android` `v2.3.7` (Go `1.24.4`, SHA-256 verified), copies `native/suzgec/*.go` and `native/kopru/*`, and patches `vpn/vpn.go` with a single-line wrapper: `device.NewDevice(suzCihaz{tunnel},`. Sets `-X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/app.perde.vpn/cache/amneziawg`.
+- **Packet wrapper (`native/kopru/suzgec_go.go`):** `suzCihaz` wraps `tun.Device`. `Read()` inspects outbound packets via `suz.Giden(...)` (drops by setting `sizes[i] = 0`, writes synthetic replies with `c.Device.Write`). `Write()` inspects inbound DNS replies via `suz.Gelen(...)` and replaces rewritten packets.
+- **Filtering rules (`native/suzgec/suzgec.go`, `dns.go`, `paket.go`, `liste.go`, `sayac.go`):**
+  - **UDP 53:** Matches queried domain and parent labels (`ustler`) against sorted 64-bit FNV-mixed hash slices (`Liste`). Blocked queries receive a synthetic `0.0.0.0` (A), `::` (AAAA), or empty answer (other types) with TTL `10` (`engelTTL`). First-fragment UDP 53 packets are dropped unless sender UID is exempt; non-zero fragment offsets are untouched.
+  - **TCP 53:** Blocked with TCP RST (`rstKur`) unless sender UID is exempt; fragmented TCP 53 is dropped.
+  - **DoT/DoH blocking (`DotEngel`):** Blocks port `853` and port `443` to known DoH IPv4/IPv6 addresses (`dohAdres`, unmapping IPv4-mapped IPv6). Sends TCP RST for non-fragmented TCP and drops UDP (e.g. DoH3). Exempts `KendiUid` and exempt app UIDs (`muaf`). `TurAtlatma` list entries are skipped when `DotEngel` is `false`. `FilterController` automatically sets `DotEngel = false` when Android Private DNS (`privateDnsServerName`) is manually configured.
+  - **CNAME / SVCB / HTTPS cloaking:** `Gelen()` checks `tipCNAME` (5), `tipSVCB` (64), and `tipHTTPS` (65) target names in inbound DNS answers, skipping queries in the 15s `muaf` cache (allowed domains or exempt app UIDs, capped at 4096 entries).
+  - **Exempt UIDs:** `FilterController` maps exempt package names (`FilterSettings.muaf`) to UIDs and sends `u <uid>` lines via `NativeFilter.kural(...)`. Go calls back into `NativeFilter.uidBul` (API 29+ `ConnectivityManager.getConnectionOwnerUid`) via JNI `suzgecUid`.
+  - **Counter file:** `suzgec-sayac.json` in `context.filesDir` (`DosyaAc`). Flushed atomically (`.yeni` rename) every `2 * time.Minute`, on disconnect (`kaydet()`), and before update commit (`AppUpdater.kur`). Stores day number (`DilimSn` timezone offset), `engel`, `toplam`, `adlar` (capped at 3000), and 7-day `onceki`. In-memory `olay` ring buffer keeps 300 recent events.
+- **Blocklists (`core/filter/FilterModels.kt`, `BlocklistStore.kt`):** Downloaded to `files/listeler` with ETag/`If-None-Match`, temp-file validation (minimum line count `enAz`, 64 MB cap). Tiers: `0` Temel (`light`, `turk-adlist`, `doh`), `1` Dengeli (`pro`, `turk-adlist`, `tif.mini`, `doh`), `2` Sıkı (`ultimate`, `turk-adlist`, `popupads`, `tif.medium`, `native.{xiaomi,samsung,huawei,oppo-realme,vivo,tiktok}`, `doh`).
+- **AdGuard DNS fallback (`Models.kt` `effectiveTuning()`, `FilterController.kt`):** When `filter.acik` is `true`, external AdGuard DNS is used only while `filter.yedekDns` is `true` (native filter unavailable in this build or blocklists not yet ready on disk). When `filter.acik` is `false`, `dataSaverPreset.blockAdsViaDns` decides.
+- **JNI coupling (`native/kopru/suzgec_jni.c`, `core/filter/NativeFilter.kt`):** Exported symbols use `Java_app_perde_vpn_core_filter_NativeFilter_*` and look up `@Keep` static method `uidBul(ILjava/lang/String;ILjava/lang/String;I)I`. Renaming the package/object breaks `libam-go.so` unless `suzgec_jni.c` and `derle.sh` `socketDirectory` are updated together.
+
+## UI File Map (`app/src/main/java/app/perde/vpn/ui/`)
+- `KadifeApp.kt` — root navigation (`Ekran`), AGSL cloth lifecycle, gravity-sensor light (`EgimIsigi`), 1s live polling while connected & `STARTED`.
+- `PerdeViewModel.kt` — tunnel, profile, filter, updater, and app-list state.
+- `ekran/` — screens & sheets:
+  - `AnaEkran.kt` — home curtain screen, blocked-domain impact tags, pull/tap ribbon.
+  - `ReklamEkrani.kt` — ad filter toggle, weave strength picker, top blocked domains, recent events with allow/block actions, Private DNS warning.
+  - `BaglantiEkrani.kt` — live RTT/jitter chart, route race (`findLowestPingRoute`), exit IP/PoP/WARP trace, DPI & speed presets, `ProfilBolumu`.
+  - `AyarlarEkrani.kt` — one-tap updater, Wi-Fi-only list refresh, DNS, LAN bypass, Always-On/Lockdown link, Data Saver, WARP+ key, identity refresh, network memory, log entry.
+  - `UygulamalarEkrani.kt` — per-app tunnel split (`EXCLUDE`/`INCLUDE`) and filter exemption (`muaf`).
+  - `GunlukEkrani.kt` — redacted connection log view/share/copy/clear.
+  - `ProfilBolumu.kt` — built-in WARP, custom `.conf`/QR import-export, isolated PC WARP 3-profile bundle.
+  - `Pencereler.kt` — `KadifePencere`, `DnsPenceresi`, `WarpPlusPenceresi`, `OnayPenceresi`, `MetinAlani`.
+  - `Ortak.kt` — `Ekran` enum (with cloth camera pose), shared rows, `SayfaGovdesi`, `SayfaBasligi`, `Giris`.
+- `kadife/` — custom design system & rendering:
+  - `KadifeTheme.kt` — `KadifeRenk`, `KadifeYazi` (Bodoni Moda + Albert Sans variable fonts), `LocalAzHareket`.
+  - `Kumas.kt` & `KumasShader.kt` — spring physics, hit ring buffer (`MAX_HITS = 10`), API 33+ `RuntimeShader` (`KUMAS_AGSL`, capped at 1.5 px/dp, 20 fps settled) and API 26–32 Canvas fallback.
+  - `Kurdele.kt` — notched, stitched satin pull/tap ribbon button.
+  - `Parcalar.kt` — `DonenSayi`, `AcilanYazi`, `DokumaSecici`, `DikisKademe`, `SatinDugme`, `KadifeAnahtar`, `RotaYarisi`, `IplikCubugu`, `Dugum`, `GecikmeCizgisi`.
+
+## One-Tap Updater (`core/update/AppUpdater.kt`, `UpdateReceiver.kt`)
+- Checks `https://api.github.com/repos/Emirhanbaba31/perde-vpn/releases/latest`.
+- Picks asset matching `-<abi>.apk` (from `Build.SUPPORTED_ABIS`), falling back to `-universal.apk`.
+- Requires a valid `sha256:` `digest` (64 hex chars) on the GitHub release asset; verifies HTTPS URL, byte size, SHA-256, `packageName`, and `versionCode >= installed` before committing via `PackageInstaller` (`USER_ACTION_NOT_REQUIRED` on API 31+).
+- Flushes filter counters and persists `geri_baglan` before commit so `UpdateReceiver` (`MY_PACKAGE_REPLACED`) reconnects if VPN was active.
 
 ## Local Machine, Signing & Build Gotchas
-- **No NDK installed** (JDK 21, Android SDK 36, Build-Tools 35/36, Gradle 8.14.3). Keep using prebuilt Maven AARs (`amneziawg-android:2.3.7` bundles `libam-go.so`).
-- **Windows non-ASCII username (`Emirhan Demirköse`):**
-  - Keep `android.overridePathCheck=true` and `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=COMPAT` in `gradle.properties`. Changing `COMPAT` back to `UTF-8` breaks Gradle's Test Worker `@argfile` on Turkish Windows with `ClassNotFoundException: GradleWorkerMain`.
-  - Keep forward slashes in `local.properties` (`sdk.dir=C\:/Users/...`) so Android Lint `PropertyEscape` stays green.
-  - **`keystore.properties` must be UTF-8 WITHOUT BOM:** PowerShell 5.1 `Set-Content -Encoding UTF8` prepends a BOM (`\uFEFF`) which breaks `Properties.load` (`storeFile` becomes `null`). `app/build.gradle.kts` reads `keystore.properties` via `bufferedReader(Charsets.UTF_8)`.
-  - **DataStore JVM unit tests on Windows:** Do not use `PreferenceDataStoreFactory.create` with multiple writes on Windows JVM tests (`File.renameTo` cannot overwrite an existing file on Windows); use an in-memory `DataStore<Preferences>` fake as in `PerdeRepositoryTest`.
-- **Release Signing Keystore (DO NOT COMMIT):**
-  - Stored outside git at `%USERPROFILE%\.perde-keys\perde-release.jks` (PKCS12, RSA-4096, alias `perde`, SHA-256 cert digest `f92238e578e01ac22520a73fad7fe59687c73ecd16a3af3f0a828193868f2c74`).
-  - Referenced by gitignored `keystore.properties` in repo root.
-  - Upgrading from old debug-signed `v1.0.0`–`v1.3.0` requires a one-time uninstall; `v1.4.0`+ updates cleanly in place.
-- **Standard verification command** (offline once deps cached; 78 unit tests + lint + debug + R8 signed release):
+- **No NDK locally:** `app/src/main/jniLibs/` is gitignored. If missing locally, `jniLibs.pickFirsts += "**/libam-go.so"` in `app/build.gradle.kts` falls back to the unfiltered AAR `libam-go.so`; `NativeFilter.kur()` returns `false` and the app falls back to AdGuard DNS.
+- **Download filtered `libam-go.so` from CI (`Tunnel core`):**
   ```powershell
-  .\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+  gh run download <id> -p 'jni-*'
+  # Copy each jni-<abi>/libam-go.so into app\src\main\jniLibs\<abi>\libam-go.so
   ```
-- **Publish updated release APKs to GitHub Releases:**
+- **Windows non-ASCII username (`Emirhan Demirköse`):**
+  - Set `TEMP` and `TMP` to an ASCII directory (e.g. `C:\Users\Public\gtmp`) before running Gradle, otherwise Gradle fails with `Unable to establish loopback connection`.
+  - Keep `android.overridePathCheck=true` and `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=COMPAT` in `gradle.properties`.
+  - Keep forward slashes in `local.properties` (`sdk.dir=C\:/Users/...`).
+  - **`keystore.properties` must be UTF-8 WITHOUT BOM** (`app/build.gradle.kts` reads it via `bufferedReader(Charsets.UTF_8)`).
+  - **DataStore JVM unit tests on Windows:** Use an in-memory `DataStore<Preferences>` fake instead of multi-write `PreferenceDataStoreFactory.create`.
+- **Release Signing Keystore (DO NOT COMMIT):**
+  - `%USERPROFILE%\.perde-keys\perde-release.jks` (PKCS12, RSA-4096, alias `perde`), referenced by gitignored `keystore.properties`.
+- **Standard verification command** (always check `$LASTEXITCODE` after running):
   ```powershell
-  Copy-Item "app\build\outputs\apk\release\app-arm64-v8a-release.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-arm64-v8a.apk" -Force
-  Copy-Item "app\build\outputs\apk\release\app-universal-release.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-universal.apk" -Force
-  gh release create vX.Y.Z "app\build\outputs\apk\release\Perde-vX.Y.Z-arm64-v8a.apk#Perde-vX.Y.Z-arm64-v8a.apk" "app\build\outputs\apk\release\Perde-vX.Y.Z-universal.apk#Perde-vX.Y.Z-universal.apk" --title "Perde vX.Y.Z"
+  $env:TEMP = "C:\Users\Public\gtmp"; $env:TMP = "C:\Users\Public\gtmp"
+  .\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+  if ($LASTEXITCODE -ne 0) { throw "Gradle failed: $LASTEXITCODE" }
+  ```
+- **Publish release APKs to GitHub Releases** (must keep `-arm64-v8a.apk` and `-universal.apk` suffixes for `AppUpdater`):
+  ```powershell
+  Copy-Item "app\build\outputs\apk\release\app-arm64-v8a-release.apk" "app\build\outputs\apk\release\Kadife-vX.Y.Z-arm64-v8a.apk" -Force
+  Copy-Item "app\build\outputs\apk\release\app-universal-release.apk" "app\build\outputs\apk\release\Kadife-vX.Y.Z-universal.apk" -Force
+  gh release create vX.Y.Z "app\build\outputs\apk\release\Kadife-vX.Y.Z-arm64-v8a.apk#Kadife-vX.Y.Z-arm64-v8a.apk" "app\build\outputs\apk\release\Kadife-vX.Y.Z-universal.apk#Kadife-vX.Y.Z-universal.apk" --title "Kadife vX.Y.Z"
   ```
 
 ## Hard Invariants (Preserve on Every Change)
@@ -58,25 +108,3 @@
    - `res/xml/network_security_config.xml` disallows cleartext traffic (protects API 26–27).
    - `app/proguard-rules.pro` keeps `org.amnezia.awg.**` and `AbstractBackend.vpnService` for R8 reflection (`isAlwaysOn`, `isLockdownEnabled`, `protectSocket`).
    - Zero analytics/telemetry, zero location permission, zero camera permission, no continuous idle animations.
-
-## Current State (Android v1.5.0 — 2026-12-06)
-- **Shipped versions:**
-  - `v1.0.0`: Core WARP + AmneziaWG, DPI presets, Network Memory, LAN Bypass, Split Tunnel, QR/conf import-export, QS Tile, Always-On/Lockdown.
-  - `v1.1.0`: 5-tier Data Saver (`OFF` / `LIGHT` / `BALANCED` / `AGGRESSIVE` / `ULTRA`).
-  - `v1.2.0`: Isolated PC WARP 3-profile export bundle for official signed AmneziaWG for Windows (Option A1; experimental `:desktop` module removed).
-  - `v1.3.0`: Lockdown/DNS-poisoning `FallbackWarpDns`, deterministic underlying network observer, custom `.conf` handshake verification, `opMutex` WARP+ license flow, IPv6 fallback slot, `INCLUDE` split mode, redacted log sharing, ABI splits.
-  - `v1.4.0`: Joint Antigravity + Claude Opus 5.5 audit fixes (Critical network-switch self-cancellation, High external VPN revocation sync, signed R8 release APKs, IO dispatch for stats & 64 KB bounded `.conf` import, Keystore decrypt failure surfacing, serialized `enqueueOp`, `targetSdk = 36`, API 26–27 cleartext block, GitHub Actions CI) + 4-tier Speed Boost profiles (`OFF` / `BALANCED` / `FAST` / `TURBO`).
-  - `v1.5.0`: **Gaming Profile (`SpeedBoostPreset.GAMING`)**, honest in-tunnel RTT + MAD jitter measurement (`WarpApiClient.measureRtt`, auto on `GAMING` connect + 1-tap `"Ping Ölç"`), atomic `UP -> UP` lowest-ping Cloudflare range finder (`TunnelManager.findLowestPingRoute`, `"En Düşük Pingli Yolu Bul"`), and `coerceInputValues = true` in `PerdeRepository`.
-- **Verification status:** 78/78 unit tests passing, `lintDebug` & `lintVitalRelease` clean, `assembleDebug` & R8-minified signed `assembleRelease` green (`apksigner verify` confirmed).
-
-## Next-Session Real-Device Checklist & Tasks
-1. **Physical phone smoke test of R8-minified `v1.5.0`:**
-   - First-time WARP registration, connect/disconnect, cold start under Android Always-On + Lockdown Mode, and verify live `isAlwaysOn` / `isLockdown` badges (confirms `proguard-rules.pro` `AbstractBackend.vpnService` keep rule at runtime).
-   - Test QR scanner, `.conf` import, and PC WARP bundle export under R8.
-   - Start another VPN app (or toggle VPN off in Android Settings) while connected to confirm UI, notification, and QS Tile transition immediately to `Error`.
-   - Run `"En Düşük Pingli Yolu Bul"` in **Oyun** mode and inspect **Bağlantı Günlüğü** (`PING_OPT` lines) on Turkcell / Türk Telekom / Vodafone to verify:
-     1. Whether AmneziaWG resets per-peer `rxBytes` on `UP -> UP` swaps (if counters don't reset, `waitForTunnelHandshakeOrRx` should compare `rxBytes > preSwapRx` instead of `> 0L`).
-     2. Whether `TURBO`/`GAMING` 3.0s watchdog timeout needs slight upward tuning on slower cellular handshakes.
-2. **Optional Play Store readiness:** Replace `QUERY_ALL_PACKAGES` with `<queries>` launcher intent and switch `foregroundServiceType` from `specialUse` to `systemExempted` if publishing publicly.
-3. **Repo visibility:** User may ask to switch `Emirhanbaba31/perde-vpn` from public to private (`gh repo edit Emirhanbaba31/perde-vpn --visibility private`) after downloading APKs.
-4. **Backup reminder:** Remind user (if not already done) to back up `%USERPROFILE%\.perde-keys\perde-release.jks` and `keystore.properties`.
