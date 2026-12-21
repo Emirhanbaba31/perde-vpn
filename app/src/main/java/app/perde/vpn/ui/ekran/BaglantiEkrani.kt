@@ -87,14 +87,17 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
     SayfaGovdesi(ust) {
         Giris(0) {
             BolumBasligi("Gecikme")
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    tunel.rtt?.takeIf { bagli }?.medianMs?.toString() ?: "–",
-                    style = KadifeYazi.dev.copy(fontSize = 80.sp, lineHeight = 84.sp),
-                    color = KadifeRenk.ink,
-                )
-                Text("ms", style = KadifeYazi.govde, color = KadifeRenk.dim, modifier = Modifier.padding(start = 8.dp, end = 18.dp))
-                if (bagli && gecmis.size > 1) GecikmeCizgisi(gecmis.toList(), Modifier.weight(1f).height(64.dp))
+            val rtt = tunel.rtt.takeIf { bagli }
+            if (rtt != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        rtt.medianMs.toString(),
+                        style = KadifeYazi.dev.copy(fontSize = 80.sp, lineHeight = 84.sp),
+                        color = KadifeRenk.ink,
+                    )
+                    Text("ms", style = KadifeYazi.govde, color = KadifeRenk.dim, modifier = Modifier.padding(start = 8.dp, end = 18.dp))
+                    if (gecmis.size > 1) GecikmeCizgisi(gecmis.toList(), Modifier.weight(1f).height(64.dp))
+                }
             }
             Aciklama(if (!bagli) "Bağlanınca ölçülür." else tunel.rtt?.let { "Oynama ${it.jitterMs} ms" } ?: "Ölçülüyor")
             if (tunel.isBuiltinWarp) {

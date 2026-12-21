@@ -9,6 +9,7 @@ jobs:
     uses: ./.github/workflows/native.yml
   dene:
     needs: cekirdek
+    concurrency: cihaz-${{ github.ref }}-${{ matrix.api }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

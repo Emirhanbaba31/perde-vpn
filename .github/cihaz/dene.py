@@ -32,8 +32,11 @@ def agac():
 
 
 def bul(yazi):
-    for n in agac().iter("node"):
-        if yazi in n.get("text", "") or yazi in n.get("content-desc", ""):
+    # Önce tam eşleşme: "Bağlan" ararken "Bağlantı" bulunmasın.
+    dugumler = [(n, (n.get("text", ""), n.get("content-desc", ""))) for n in agac().iter("node")]
+    sirali = [n for n, y in dugumler if yazi in y] + [n for n, y in dugumler if any(yazi in t for t in y)]
+    for n in sirali:
+        if n.get("bounds"):
             x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
             return (x1 + x2) // 2, (y1 + y2) // 2
     return None
@@ -69,9 +72,9 @@ adb("logcat", "-c")
 sh(f"am start -W -n {PKT}/.MainActivity")
 time.sleep(5)
 cek("1-kapali")
-denetle("açılış", bul("Bağlan") is not None)
+denetle("açılış", bul("veya aşağı çek") is not None)
 
-dokun("Bağlan", 0.5)
+dokun("veya aşağı çek", 0.5)
 cek("2-baglaniyor")
 bagli = False
 for _ in range(12):
