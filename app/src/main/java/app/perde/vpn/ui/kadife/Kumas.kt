@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -50,7 +51,7 @@ private const val HIT_LIFETIME = 1.75f
 private const val IDLE_INTERVAL_NS = 50_000_000L // 20 fps when settled
 private const val MAX_SHADER_PX_PER_DP = 1.5f
 
-private class Yay(var v: Float) {
+internal class Yay(var v: Float) {
     var t: Float = v
     var vel: Float = 0f
 
@@ -89,7 +90,7 @@ private class Yay(var v: Float) {
     fun mesgulMu(esik: Float = 0.001f): Boolean = abs(v - t) > esik || abs(vel) > 0.0005f
 }
 
-private class Darbe(
+internal class Darbe(
     var x: Float = 0.5f,
     var y: Float = 0.5f,
     var age: Float = 99f,

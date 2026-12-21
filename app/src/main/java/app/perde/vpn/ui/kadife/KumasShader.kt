@@ -379,4 +379,4 @@ half4 main(float2 fragCoord) {
   col += (ign(fragCoord) - 0.5) * (1.75 / 255.0);
   return half4(float4(clamp(col, 0.0, 1.0), 1.0));
 }
-""".trimIndent()
+"""

@@ -27,7 +27,7 @@ class PcWarpBundleBuilderTest {
 
         assertEquals(3, entries.size)
         assertEquals(
-            listOf("Perde-1-Hizli.conf", "Perde-2-Yedek.conf", "Perde-3-Agresif.conf"),
+            listOf("Kadife-1-Hizli.conf", "Kadife-2-Yedek.conf", "Kadife-3-Agresif.conf"),
             entries.map { it.fileName },
         )
         assertEquals(3, entries.map { it.endpoint }.toSet().size)

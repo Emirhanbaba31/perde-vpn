@@ -402,6 +402,8 @@ class PerdeViewModel(
                         else UpdateState.Hata("Uygulama güncel, listeler inemedi"),
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 updater.yaz(UpdateState.Hata(e.message ?: "Güncellenemedi"))
             }

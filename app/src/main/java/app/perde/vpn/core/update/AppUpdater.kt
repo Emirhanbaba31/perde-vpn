@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import app.perde.vpn.BuildConfig
+import app.perde.vpn.core.filter.NativeFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 @Serializable
@@ -62,7 +65,10 @@ object UpdateLogic {
 
 /** GitHub sürümünden kendini günceller. Android, imzası farklı paketi zaten kurmaz. */
 class AppUpdater(private val context: Context, private val bagliMi: () -> Boolean) {
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
     private val json = Json { ignoreUnknownKeys = true }
     private val _durum = MutableStateFlow<UpdateState>(UpdateState.Bosta)
     val durum: StateFlow<UpdateState> = _durum.asStateFlow()
@@ -80,61 +86,89 @@ class AppUpdater(private val context: Context, private val bagliMi: () -> Boolea
 
     suspend fun indirVeKur(r: Release) = withContext(Dispatchers.IO) {
         val a = UpdateLogic.sec(r, Build.SUPPORTED_ABIS.toList()) ?: throw IOException("Bu telefona uygun dosya yok")
-        val ozet = a.digest?.removePrefix("sha256:") ?: throw IOException("Dosya özeti yok, güvenli değil")
+        if (!a.url.startsWith("https://")) throw IOException("Güvensiz indirme adresi")
+        val ozet = a.digest?.removePrefix("sha256:")?.trim()?.lowercase()
+            ?.takeIf { SHA256_REGEX.matches(it) }
+            ?: throw IOException("Dosya özeti yok, güvenli değil")
         val apk = File(File(context.cacheDir, "guncelleme").apply { mkdirs() }, "yeni.apk")
-        val md = MessageDigest.getInstance("SHA-256")
-        client.newCall(Request.Builder().url(a.url).build()).execute().use { c ->
-            if (!c.isSuccessful) throw IOException("İndirilemedi (HTTP ${c.code})")
-            val boy = c.body.contentLength().takeIf { it > 0 } ?: a.size
-            c.body.byteStream().use { g ->
-                apk.outputStream().use { y ->
-                    val b = ByteArray(64 * 1024)
-                    var top = 0L
-                    while (true) {
-                        val n = g.read(b)
-                        if (n < 0) break
-                        coroutineContext.ensureActive()
-                        y.write(b, 0, n)
-                        md.update(b, 0, n)
-                        top += n
-                        yaz(UpdateState.Suruyor("${r.tag} indiriliyor", if (boy > 0) (top.toFloat() / boy).coerceAtMost(1f) else null))
+        try {
+            val md = MessageDigest.getInstance("SHA-256")
+            var top = 0L
+            client.newCall(Request.Builder().url(a.url).build()).execute().use { c ->
+                if (!c.isSuccessful) throw IOException("İndirilemedi (HTTP ${c.code})")
+                val boy = c.body.contentLength().takeIf { it > 0 } ?: a.size
+                c.body.byteStream().use { g ->
+                    apk.outputStream().use { y ->
+                        val b = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = g.read(b)
+                            if (n < 0) break
+                            coroutineContext.ensureActive()
+                            top += n
+                            if (top > MAX_APK_BAYT) throw IOException("Dosya beklenenden büyük")
+                            y.write(b, 0, n)
+                            md.update(b, 0, n)
+                            yaz(UpdateState.Suruyor("${r.tag} indiriliyor", if (boy > 0) (top.toFloat() / boy).coerceAtMost(1f) else null))
+                        }
                     }
                 }
             }
-        }
-        if (md.digest().joinToString("") { "%02x".format(it) } != ozet.lowercase()) {
+            if (a.size > 0 && top != a.size) throw IOException("Dosya eksik indi")
+            if (md.digest().joinToString("") { "%02x".format(it) } != ozet) {
+                throw IOException("Dosya bozuk indi")
+            }
+            val bilgi = context.packageManager.getPackageArchiveInfo(apk.path, 0)
+                ?: throw IOException("Dosya okunamadı")
+            if (bilgi.packageName != context.packageName) throw IOException("Dosya bu uygulamaya ait değil")
+            val kurulu = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (PackageInfoCompat.getLongVersionCode(bilgi) < PackageInfoCompat.getLongVersionCode(kurulu)) {
+                throw IOException("Eski sürüm kurulamaz")
+            }
+            kur(apk)
+        } finally {
             apk.delete()
-            throw IOException("Dosya bozuk indi")
         }
-        val bilgi = context.packageManager.getPackageArchiveInfo(apk.path, 0)
-        if (bilgi?.packageName != context.packageName) throw IOException("Dosya bu uygulamaya ait değil")
-        kur(apk)
     }
 
     private fun kur(apk: File) {
+        if (apk.length() <= 0L) throw IOException("Kurulum dosyası boş")
         yaz(UpdateState.Suruyor("Kuruluyor"))
+        if (NativeFilter.hazir) runCatching { NativeFilter.kaydet(false) }
         // Güncelleme uygulamayı kapatır; açılınca VPN'i geri bağla.
         tercih(context).edit().putBoolean(GERI_BAGLAN, bagliMi()).commit()
         val pi = context.packageManager.packageInstaller
         val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
+            setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
-        val id = pi.createSession(p)
-        pi.openSession(id).use { s ->
-            s.openWrite("apk", 0, apk.length()).use { y ->
-                apk.inputStream().use { it.copyTo(y) }
-                s.fsync(y)
+        var id = -1
+        var committed = false
+        try {
+            id = pi.createSession(p)
+            pi.openSession(id).use { s ->
+                s.openWrite("apk", 0, apk.length()).use { y ->
+                    apk.inputStream().use { it.copyTo(y) }
+                    s.fsync(y)
+                }
+                val niyet = Intent(context, UpdateReceiver::class.java).setAction(UpdateReceiver.SONUC)
+                val bayrak = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                s.commit(PendingIntent.getBroadcast(context, id, niyet, bayrak).intentSender)
+                committed = true
             }
-            val niyet = Intent(context, UpdateReceiver::class.java).setAction(UpdateReceiver.SONUC)
-            val bayrak = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            s.commit(PendingIntent.getBroadcast(context, id, niyet, bayrak).intentSender)
+        } finally {
+            if (!committed) {
+                if (id >= 0) runCatching { pi.abandonSession(id) }
+                tercih(context).edit().remove(GERI_BAGLAN).apply()
+            }
         }
     }
 
     companion object {
         const val DEPO = "Emirhanbaba31/perde-vpn"
         const val GERI_BAGLAN = "geri_baglan"
+        private const val MAX_APK_BAYT = 200L * 1024 * 1024
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         fun tercih(c: Context) = c.getSharedPreferences("guncelleme", Context.MODE_PRIVATE)!!
     }
 }

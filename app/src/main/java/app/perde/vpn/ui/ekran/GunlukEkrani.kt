@@ -62,7 +62,7 @@ fun GunlukEkrani(
                     val metin = hazirlaPaylasimMetni(logs)
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Perde v${BuildConfig.VERSION_NAME} günlüğü")
+                        putExtra(Intent.EXTRA_SUBJECT, "Kadife v${BuildConfig.VERSION_NAME} günlüğü")
                         putExtra(Intent.EXTRA_TEXT, metin)
                     }
                     runCatching {
@@ -81,7 +81,7 @@ fun GunlukEkrani(
                         return@SatinDugme
                     }
                     val pano = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    pano.setPrimaryClip(ClipData.newPlainText("Perde Günlüğü", hazirlaPaylasimMetni(logs)))
+                    pano.setPrimaryClip(ClipData.newPlainText("Kadife Günlüğü", hazirlaPaylasimMetni(logs)))
                     viewModel.showMessage("Günlük kopyalandı.")
                 },
                 koyu = true,
@@ -148,7 +148,7 @@ fun GunlukEkrani(
 }
 
 private fun hazirlaPaylasimMetni(logs: List<String>): String = buildString {
-    appendLine("Perde v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Android API ${Build.VERSION.SDK_INT}")
+    appendLine("Kadife v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Android API ${Build.VERSION.SDK_INT}")
     appendLine("Not: Özel anahtarlar ve token bilgileri otomatik maskelenmiştir.")
     appendLine("---")
     logs.forEach { appendLine(it) }

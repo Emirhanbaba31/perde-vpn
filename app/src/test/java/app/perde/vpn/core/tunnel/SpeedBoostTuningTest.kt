@@ -1,5 +1,6 @@
 package app.perde.vpn.core.tunnel
 
+import app.perde.vpn.core.filter.FilterSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,27 +52,62 @@ class SpeedBoostTuningTest {
 
     @Test
     fun dataSaverWinsOnDataCostingControlsWhileSpeedBoostKeepsTimings() {
-        val settings = AppSettings(
+        val withFilterActive = AppSettings(
             dpiPreset = DpiPreset.AGGRESSIVE,
             dataSaverPreset = DataSaverPreset.ULTRA,
             speedBoostPreset = SpeedBoostPreset.TURBO,
             dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+            filter = FilterSettings(acik = true, yedekDns = false),
+        )
+        val activeTuning = withFilterActive.effectiveTuning()
+
+        // Data Saver still wins on non-DNS data-costing controls
+        assertTrue(activeTuning.forceMetered)
+        assertEquals(0, activeTuning.keepaliveSec)
+        assertEquals(DpiPreset.LIGHT, activeTuning.maxDpiPreset)
+        // On-device filter handles ad blocking so Data Saver must not force AdGuard DNS
+        assertEquals(DnsPreset.CLOUDFLARE_FAST.servers, activeTuning.dnsServers)
+        assertFalse(activeTuning.dnsOverriddenByDataSaver)
+        assertFalse(activeTuning.dnsOverriddenBySpeedBoost)
+        // Speed Boost still controls zero-data timing knobs
+        assertEquals(3_000L, activeTuning.watchdogTimeoutMs)
+        assertEquals(150L, activeTuning.watchdogPollMs)
+        assertEquals(750L, activeTuning.networkSwitchDebounceMs)
+        assertEquals(2_500L, activeTuning.networkStallCheckMs)
+
+        // When filter is disabled, Data Saver falls back to forcing AdGuard DNS
+        val filterOffTuning = withFilterActive.copy(
+            filter = FilterSettings(acik = false),
+        ).effectiveTuning()
+        assertEquals(DnsPreset.ADGUARD.servers, filterOffTuning.dnsServers)
+        assertTrue(filterOffTuning.dnsOverriddenByDataSaver)
+        assertFalse(filterOffTuning.dnsOverriddenBySpeedBoost)
+        assertEquals(3_000L, filterOffTuning.watchdogTimeoutMs)
+
+        // When filter is enabled but lists are not ready (yedekDns = true), DNS also falls back to AdGuard
+        val fallbackTuning = withFilterActive.copy(
+            filter = FilterSettings(acik = true, yedekDns = true),
+        ).effectiveTuning()
+        assertEquals(DnsPreset.ADGUARD.servers, fallbackTuning.dnsServers)
+        assertTrue(fallbackTuning.dnsOverriddenByDataSaver)
+        assertFalse(fallbackTuning.dnsOverriddenBySpeedBoost)
+    }
+
+    @Test
+    fun dataSaverKeepsUserDnsWhenOnDeviceFilterIsActive() {
+        val settings = AppSettings(
+            dataSaverPreset = DataSaverPreset.BALANCED,
+            speedBoostPreset = SpeedBoostPreset.OFF,
+            dnsPreset = DnsPreset.CLOUDFLARE_SECURITY,
+            filter = FilterSettings(acik = true, yedekDns = false),
         )
         val tuning = settings.effectiveTuning()
 
-        // Data Saver wins on data-costing controls
         assertTrue(tuning.forceMetered)
-        assertEquals(0, tuning.keepaliveSec)
-        assertEquals(DnsPreset.ADGUARD.servers, tuning.dnsServers)
-        assertTrue(tuning.dnsOverriddenByDataSaver)
+        assertEquals(DpiPreset.BALANCED, tuning.maxDpiPreset)
+        assertEquals(DnsPreset.CLOUDFLARE_SECURITY.servers, tuning.dnsServers)
+        assertFalse(tuning.dnsOverriddenByDataSaver)
         assertFalse(tuning.dnsOverriddenBySpeedBoost)
-        assertEquals(DpiPreset.LIGHT, tuning.maxDpiPreset)
-
-        // Speed Boost still controls zero-data timing knobs
-        assertEquals(3_000L, tuning.watchdogTimeoutMs)
-        assertEquals(150L, tuning.watchdogPollMs)
-        assertEquals(750L, tuning.networkSwitchDebounceMs)
-        assertEquals(2_500L, tuning.networkStallCheckMs)
     }
 
     @Test

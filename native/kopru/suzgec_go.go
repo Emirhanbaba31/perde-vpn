@@ -41,7 +41,7 @@ func (c suzCihaz) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		}
 		kalan := 0
 		for i := 0; i < n; i++ {
-			if sizes[i] == 0 {
+			if sizes[i] <= 0 || offset < 0 || offset+sizes[i] > len(bufs[i]) {
 				continue
 			}
 			cevap, dusur := suz.Giden(bufs[i][offset:offset+sizes[i]], suzBas)
@@ -61,15 +61,23 @@ func (c suzCihaz) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 }
 
 func (c suzCihaz) Write(bufs [][]byte, offset int) (int, error) {
-	if suz.Acik.Load() {
+	var degisen [][]byte
+	if suz.Acik.Load() && offset >= 0 {
 		for i, b := range bufs {
 			if len(b) <= offset {
 				continue
 			}
 			if yeni := suz.Gelen(b[offset:], offset); yeni != nil {
-				bufs[i] = yeni
+				if degisen == nil {
+					degisen = make([][]byte, len(bufs))
+					copy(degisen, bufs)
+				}
+				degisen[i] = yeni
 			}
 		}
+	}
+	if degisen != nil {
+		return c.Device.Write(degisen, offset)
 	}
 	return c.Device.Write(bufs, offset)
 }
@@ -101,7 +109,12 @@ func suzgecKural(metin string) { suz.KuralYaz(strings.Clone(metin)) }
 func suzgecDosya(yol string) { suz.DosyaAc(strings.Clone(yol)) }
 
 //export suzgecDurum
-func suzgecDurum(sonra int64) *C.char { return C.CString(suz.Durum(uint64(sonra))) }
+func suzgecDurum(sonra int64) *C.char {
+	if sonra < 0 {
+		sonra = 0
+	}
+	return C.CString(suz.Durum(uint64(sonra)))
+}
 
 //export suzgecKaydet
 func suzgecKaydet(temizle int32) {

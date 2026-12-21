@@ -13,6 +13,7 @@ const (
 type paket struct {
 	ham        []byte
 	v6         bool
+	frag       bool
 	proto      uint8
 	ipBoy      int // IP başlığının boyu
 	kay, hed   netip.Addr
@@ -20,18 +21,19 @@ type paket struct {
 	yuk        []byte // UDP yükü ya da TCP başlığından sonrası
 }
 
-// paketOku yalnız parçalanmamış TCP/UDP paketlerini tanır; gerisi ok=false.
+// paketOku TCP/UDP paketlerini çözer; ilk parça olmayan parçalanmış paketlerde ok=false.
 func paketOku(b []byte) (p paket, ok bool) {
 	if len(b) < 20 {
 		return
 	}
-	p.ham = b
 	switch b[0] >> 4 {
 	case 4:
 		p.ipBoy = int(b[0]&15) * 4
-		if p.ipBoy < 20 || binary.BigEndian.Uint16(b[6:])&0x3fff != 0 {
+		frag := binary.BigEndian.Uint16(b[6:]) & 0x3fff
+		if p.ipBoy < 20 || frag&0x1fff != 0 {
 			return
 		}
+		p.frag = frag != 0
 		top := int(binary.BigEndian.Uint16(b[2:]))
 		if top > len(b) || top < p.ipBoy {
 			return
@@ -44,15 +46,56 @@ func paketOku(b []byte) (p paket, ok bool) {
 		if len(b) < 40 {
 			return
 		}
-		p.v6, p.ipBoy = true, 40
+		p.v6 = true
 		top := 40 + int(binary.BigEndian.Uint16(b[4:]))
 		if top > len(b) {
 			return
 		}
 		b = b[:top]
-		p.proto = b[6] // uzantı başlıklı paketler süzülmez
 		p.kay = netip.AddrFrom16([16]byte(b[8:24]))
 		p.hed = netip.AddrFrom16([16]byte(b[24:40]))
+		next, off := b[6], 40
+		for range 8 {
+			switch next {
+			case 0, 43, 60: // Hop-by-Hop, Routing, Destination Options
+				if off+2 > len(b) {
+					return
+				}
+				n := (int(b[off+1]) + 1) * 8
+				if off+n > len(b) {
+					return
+				}
+				next = b[off]
+				off += n
+			case 51: // Authentication Header
+				if off+2 > len(b) {
+					return
+				}
+				n := (int(b[off+1]) + 2) * 4
+				if off+n > len(b) {
+					return
+				}
+				next = b[off]
+				off += n
+			case 44: // Fragment Header
+				if off+8 > len(b) {
+					return
+				}
+				f := binary.BigEndian.Uint16(b[off+2:])
+				if f&0xfff8 != 0 {
+					return
+				}
+				if f&1 != 0 {
+					p.frag = true
+				}
+				next = b[off]
+				off += 8
+			default:
+				goto uzantiSon
+			}
+		}
+	uzantiSon:
+		p.proto, p.ipBoy = next, off
 	default:
 		return
 	}
@@ -64,11 +107,20 @@ func paketOku(b []byte) (p paket, ok bool) {
 	} else if p.proto != protoUDP {
 		return
 	}
+	if p.frag {
+		enAz = 4
+	}
 	if len(t) < enAz {
 		return
 	}
 	p.kayP = binary.BigEndian.Uint16(t)
 	p.hedP = binary.BigEndian.Uint16(t[2:])
+	if p.frag {
+		if p.proto == protoUDP && len(t) >= 8 {
+			p.yuk = t[8:]
+		}
+		return p, true
+	}
 	if p.proto == protoUDP {
 		n := int(binary.BigEndian.Uint16(t[4:]))
 		if n < 8 || n > len(t) {
@@ -146,7 +198,7 @@ func udpKur(bas int, kay, hed netip.Addr, kayP, hedP uint16, yuk []byte) []byte 
 // rstKur, p'ye bağlantı reddi (RST) cevabı üretir; uygulama beklemeden vazgeçer.
 func rstKur(bas int, p paket) []byte {
 	g := p.ham[p.ipBoy:]
-	if g[13]&4 != 0 { // RST'ye RST dönülmez
+	if len(g) < 20 || g[13]&4 != 0 { // RST'ye RST dönülmez
 		return nil
 	}
 	t := make([]byte, 20)

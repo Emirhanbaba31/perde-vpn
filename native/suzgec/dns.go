@@ -6,6 +6,8 @@ const (
 	tipA     = 1
 	tipCNAME = 5
 	tipAAAA  = 28
+	tipSVCB  = 64
+	tipHTTPS = 65
 	engelTTL = 10 // kısa: izin verince uygulama hemen yeniden sorsun
 )
 
@@ -17,8 +19,8 @@ type soru struct {
 
 // adCoz, sıkıştırılmış olabilen DNS adını okur; sonraki konumu döner.
 func adCoz(m []byte, i int) (string, int, bool) {
-	ad := make([]byte, 0, 64)
-	son, atlama := -1, 0
+	var ad [254]byte
+	adN, son, atlama := 0, -1, 0
 	for {
 		if i >= len(m) {
 			return "", 0, false
@@ -29,7 +31,7 @@ func adCoz(m []byte, i int) (string, int, bool) {
 			if son < 0 {
 				son = i + 1
 			}
-			return string(ad), son, true
+			return string(ad[:adN]), son, true
 		case n&0xc0 == 0xc0:
 			if i+1 >= len(m) || atlama > 16 {
 				return "", 0, false
@@ -42,20 +44,65 @@ func adCoz(m []byte, i int) (string, int, bool) {
 		case n&0xc0 != 0:
 			return "", 0, false
 		default:
-			if i+1+n > len(m) || len(ad)+n+1 > 254 {
+			if i+1+n > len(m) || adN+n+1 > len(ad) {
 				return "", 0, false
 			}
-			if len(ad) > 0 {
-				ad = append(ad, '.')
+			if adN > 0 {
+				ad[adN] = '.'
+				adN++
 			}
 			for _, c := range m[i+1 : i+1+n] {
+				if c == 0 || c == '.' {
+					return "", 0, false
+				}
 				if c >= 'A' && c <= 'Z' {
 					c += 'a' - 'A'
+				} else if c < 0x20 || c >= 0x7f {
+					c = '?'
 				}
-				ad = append(ad, c)
+				ad[adN] = c
+				adN++
 			}
 			i += 1 + n
 		}
+	}
+}
+
+// svcbHedef, RFC 9460 SVCB/HTTPS kaydının sıkıştırılmamış TargetName alanını çözer.
+func svcbHedef(r []byte) (string, bool) {
+	if len(r) < 3 {
+		return "", false
+	}
+	var ad [254]byte
+	adN, i := 0, 2 // SvcPriority atlanır
+	for {
+		if i >= len(r) {
+			return "", false
+		}
+		n := int(r[i])
+		if n == 0 {
+			return string(ad[:adN]), adN > 0
+		}
+		if n&0xc0 != 0 || i+1+n > len(r) || adN+n+1 > len(ad) {
+			return "", false
+		}
+		if adN > 0 {
+			ad[adN] = '.'
+			adN++
+		}
+		for _, c := range r[i+1 : i+1+n] {
+			if c == 0 || c == '.' {
+				return "", false
+			}
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			} else if c < 0x20 || c >= 0x7f {
+				c = '?'
+			}
+			ad[adN] = c
+			adN++
+		}
+		i += 1 + n
 	}
 }
 
@@ -91,7 +138,7 @@ func engelCevabi(m []byte, s soru) []byte {
 	return c
 }
 
-// cnameler, cevaptaki CNAME hedeflerini sırayla verir (gizlenmiş izleyiciler için).
+// cnameler, cevaptaki CNAME ve SVCB/HTTPS hedeflerini sırayla verir (gizlenmiş izleyiciler için).
 func cnameler(m []byte, i int, f func(ad string) bool) {
 	for n := binary.BigEndian.Uint16(m[6:]); n > 0; n-- {
 		_, j, ok := adCoz(m, i)
@@ -102,8 +149,13 @@ func cnameler(m []byte, i int, f func(ad string) bool) {
 		if j+10+boy > len(m) {
 			return
 		}
-		if binary.BigEndian.Uint16(m[j:]) == tipCNAME {
+		tip := binary.BigEndian.Uint16(m[j:])
+		if tip == tipCNAME {
 			if ad, _, ok := adCoz(m, j+10); ok && f(ad) {
+				return
+			}
+		} else if tip == tipSVCB || tip == tipHTTPS {
+			if ad, ok := svcbHedef(m[j+10 : j+10+boy]); ok && f(ad) {
 				return
 			}
 		}

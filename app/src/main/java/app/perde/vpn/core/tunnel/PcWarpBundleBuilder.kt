@@ -40,9 +40,9 @@ object PcWarpBundleBuilder {
         }
 
         val specs = listOf(
-            Triple("Perde-1-Hizli.conf", primary, DpiPreset.BALANCED),
-            Triple("Perde-2-Yedek.conf", secondary, DpiPreset.BALANCED),
-            Triple("Perde-3-Agresif.conf", tertiary, DpiPreset.AGGRESSIVE),
+            Triple("Kadife-1-Hizli.conf", primary, DpiPreset.BALANCED),
+            Triple("Kadife-2-Yedek.conf", secondary, DpiPreset.BALANCED),
+            Triple("Kadife-3-Agresif.conf", tertiary, DpiPreset.AGGRESSIVE),
         )
 
         return specs.map { (fileName, endpoint, preset) ->

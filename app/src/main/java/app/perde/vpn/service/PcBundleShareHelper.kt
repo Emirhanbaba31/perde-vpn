@@ -32,7 +32,7 @@ object PcBundleShareHelper {
         val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "text/plain"
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            putExtra(Intent.EXTRA_SUBJECT, "Perde PC WARP Profilleri (3 adet)")
+            putExtra(Intent.EXTRA_SUBJECT, "Kadife PC WARP Profilleri (3 adet)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(

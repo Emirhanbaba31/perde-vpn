@@ -34,9 +34,13 @@ class NotificationHelper(
 
             is TunnelStatus.Connecting -> {
                 val notification = baseBuilder(
-                    title = "Bağlanıyor",
+                    title = "Kadife bağlanıyor",
                     text = status.message,
-                ).setProgress(0, 0, true).build()
+                )
+                    .setShowWhen(false)
+                    .setUsesChronometer(false)
+                    .setProgress(0, 0, true)
+                    .build()
                 postNotificationSafely(manager, notification)
             }
 
@@ -44,9 +48,13 @@ class NotificationHelper(
                 val colo = state.trace?.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 val text = "${state.activeProfileName}$colo, trafik şifreli"
                 val notification = baseBuilder(
-                    title = "Bağlı",
+                    title = "Kadife bağlı",
                     text = text,
-                ).build()
+                )
+                    .setWhen(status.connectedAtEpochMs)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .build()
                 postNotificationSafely(manager, notification)
             }
         }
@@ -89,6 +97,7 @@ class NotificationHelper(
 
         return NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_perde_shield)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -111,10 +120,10 @@ class NotificationHelper(
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "VPN durumu",
+            "Kadife VPN durumu",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Aktif şifreli tünel bağlantısını gösterir."
+            description = "Aktif şifreli Kadife tünel bağlantısını gösterir."
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -123,5 +132,6 @@ class NotificationHelper(
     companion object {
         private const val CHANNEL_ID = "perde_vpn_status"
         private const val NOTIFICATION_ID = 4201
+        private const val NOTIFICATION_ACCENT_COLOR = 0xFF2D2724.toInt()
     }
 }

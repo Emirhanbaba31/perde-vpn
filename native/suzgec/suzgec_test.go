@@ -293,6 +293,139 @@ func TestListeHatasiEskisiniKorur(t *testing.T) {
 	}
 }
 
+func TestTcp53VeParcaliPaket(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "reklam.com"})
+	s.KuralYaz("u 10555")
+	uid := int32(10200)
+	s.UidBul = func(uint8, netip.AddrPort, netip.AddrPort) int32 { return uid }
+
+	// TCP 53 engellenir (RST).
+	c, dusur := s.Giden(syn(dns4, 53), 0)
+	if !dusur || c == nil {
+		t.Fatal("TCP 53 geçti")
+	}
+	p := saglam(t, c)
+	if g := p.ham[p.ipBoy:]; g[13] != 4|16 || p.hedP != 41000 {
+		t.Fatal("TCP 53 RST yanlış")
+	}
+	// Muaf uygulama TCP 53 geçebilir.
+	uid = 10555
+	if _, d := s.Giden(syn(dns4, 53), 0); d {
+		t.Fatal("muaf uygulama TCP 53 kesildi")
+	}
+	uid = 10200
+
+	// IPv4 ilk parçalanmış UDP 53 düşer; sonraki parça (offset>0) dokunulmaz.
+	u := udpKur(0, tel, dns4, 42000, 53, sorgu(1, "reklam.com", 1))
+	frag0 := append([]byte(nil), u...)
+	binary.BigEndian.PutUint16(frag0[6:], 0x2000) // MF=1, offset=0
+	if c, d := s.Giden(frag0, 0); !d || c != nil {
+		t.Fatal("parçalanmış UDP 53 geçti")
+	}
+	frag1 := append([]byte(nil), u...)
+	binary.BigEndian.PutUint16(frag1[6:], 0x0001) // offset=8
+	if _, d := s.Giden(frag1, 0); d {
+		t.Fatal("offset>0 parçaya dokunuldu")
+	}
+
+	// IPv6 Destination Options uzantı başlığı arkasındaki DNS sorgusu yakalanır.
+	q := sorgu(2, "reklam.com", 1)
+	udp := make([]byte, 8+len(q))
+	binary.BigEndian.PutUint16(udp, 43000)
+	binary.BigEndian.PutUint16(udp[2:], 53)
+	binary.BigEndian.PutUint16(udp[4:], uint16(len(udp)))
+	copy(udp[8:], q)
+	ext := []byte{protoUDP, 0, 1, 4, 0, 0, 0, 0} // 8 bayt Destination Options
+	ip6 := make([]byte, 40+len(ext)+len(udp))
+	ip6[0], ip6[6], ip6[7] = 0x60, 60, 64
+	binary.BigEndian.PutUint16(ip6[4:], uint16(len(ext)+len(udp)))
+	copy(ip6[8:], tel6.AsSlice())
+	copy(ip6[24:], dns6.AsSlice())
+	copy(ip6[40:], ext)
+	copy(ip6[40+len(ext):], udp)
+	if c, d := s.Giden(ip6, 0); !d || c == nil {
+		t.Fatal("IPv6 uzantı başlıklı DNS kaçtı")
+	} else {
+		saglam(t, c)
+	}
+
+	// IPv4-mapped IPv6 DoH adresi yakalanır.
+	mapped := netip.MustParseAddr("::ffff:1.1.1.1")
+	if _, d := s.Giden(udpKur(0, tel6, mapped, 44000, 443, []byte{1}), 0); !d {
+		t.Fatal("IPv4-mapped IPv6 DoH3 geçti")
+	}
+}
+
+func svcbCevap(id uint16, ad string, tip, prio uint16, hedef string) []byte {
+	m := sorgu(id, ad, tip)
+	m[2] |= 0x80
+	m[7] = 1
+	r := []byte{byte(prio >> 8), byte(prio)}
+	r = append(r, adYaz(hedef)...)
+	m = append(m, 0xc0, 12, byte(tip>>8), byte(tip), 0, 1, 0, 0, 0, 60, byte(len(r)>>8), byte(len(r)))
+	return append(m, r...)
+}
+
+func TestHttpsSvcbGizleme(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "izleyici.net"})
+	for _, d := range []struct {
+		tip, prio uint16
+	}{{tipHTTPS, 0}, {tipHTTPS, 1}, {tipSVCB, 0}} {
+		m := svcbCevap(11, "site.com", d.tip, d.prio, "cdn.izleyici.net")
+		yeni := s.Gelen(udpKur(0, dns4, tel, 53, 5010, m), 8)
+		if yeni == nil {
+			t.Fatalf("tip=%d prio=%d yakalanmadı", d.tip, d.prio)
+		}
+		p := saglam(t, yeni[8:])
+		if p.yuk[7] != 0 {
+			t.Fatalf("tip=%d boş cevap beklenirdi", d.tip)
+		}
+	}
+	// Kök hedef (.) dokunulmaz.
+	m := sorgu(12, "site.com", tipHTTPS)
+	m[2] |= 0x80
+	m[7] = 1
+	m = append(m, 0xc0, 12, 0, tipHTTPS, 0, 1, 0, 0, 0, 60, 0, 3, 0, 1, 0)
+	if s.Gelen(udpKur(0, dns4, tel, 53, 5011, m), 0) != nil {
+		t.Fatal("kök SVCB/HTTPS engellendi")
+	}
+}
+
+func TestBozukKuralVeAdTemizleme(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "reklam.com"})
+	// Bozuk bitiş zamanı süresiz izne dönüşmemeli.
+	s.KuralYaz("a reklam.com bozuk\na reklam.com -5")
+	if tur, izinli := s.Bak("reklam.com"); tur != TurReklam || izinli {
+		t.Fatalf("bozuk kural izne dönüştü: tur=%d izinli=%v", tur, izinli)
+	}
+	// 4 baytlık ham UTF-8 ASCII '?' olarak temizlenir; etiket içi '.' ve NUL reddedilir.
+	q := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, 0xf0, 0x9f, 0x94, 0xa5, 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	sq, ok := soruOku(q, false)
+	if !ok || sq.ad != "????.com" {
+		t.Fatalf("ok=%v ad=%q", ok, sq.ad)
+	}
+	dotLabel := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', '.', 'b', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	if _, ok := soruOku(dotLabel, false); ok {
+		t.Fatal("etiket içi '.' kabul edildi")
+	}
+	nulLabel := []byte{0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', 0, 'b', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	if _, ok := soruOku(nulLabel, false); ok {
+		t.Fatal("etiket içi NUL kabul edildi")
+	}
+	// Tür değişimi ve saat geri gitmesi aynı isteği yutmamalı.
+	simdi := time.Unix(1_800_000_000, 0)
+	s.Simdi = func() time.Time { return simdi }
+	s.yaz("ayni.com", TurYok, -1, tipA)
+	s.yaz("ayni.com", TurReklam, -1, tipA)
+	simdi = simdi.Add(-5 * time.Second)
+	s.yaz("ayni.com", TurReklam, -1, tipA)
+	var d struct{ Toplam, Engel int }
+	json.Unmarshal([]byte(s.Durum(0)), &d)
+	if d.Toplam != 3 || d.Engel != 2 {
+		t.Fatalf("sayac=%+v", d)
+	}
+}
+
 func FuzzPaket(f *testing.F) {
 	f.Add(udpKur(0, tel, dns4, 1, 53, sorgu(1, "reklam.com", 1)))
 	f.Add(udpKur(0, dns4, tel, 53, 1, cnameliCevap(7, "a.com", "x.izleyici.net")))

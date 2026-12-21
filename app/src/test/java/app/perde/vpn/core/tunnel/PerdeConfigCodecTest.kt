@@ -1,5 +1,6 @@
 package app.perde.vpn.core.tunnel
 
+import app.perde.vpn.core.filter.FilterSettings
 import org.amnezia.awg.crypto.KeyPair
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,22 +213,43 @@ class PerdeConfigCodecTest {
     @Test
     fun dataSaverUltraOmitsPersistentKeepaliveAndUsesAdGuardWhileKeepingCloudflareLock() {
         val identity = sampleWarpIdentity()
-        val settings = AppSettings(
+        val filterActiveSettings = AppSettings(
             dpiPreset = DpiPreset.BALANCED,
             dataSaverPreset = DataSaverPreset.ULTRA,
             dnsPreset = DnsPreset.CLOUDFLARE_FAST,
             lanBypassEnabled = false,
+            filter = FilterSettings(acik = true, yedekDns = false),
         )
+        assertFalse(filterActiveSettings.isDnsOverriddenByDataSaver())
+        assertEquals(DnsPreset.CLOUDFLARE_FAST.servers, filterActiveSettings.effectiveDnsServers())
+        assertEquals(DpiPreset.LIGHT, filterActiveSettings.effectiveDpiPreset())
 
-        assertTrue(settings.isDnsOverriddenByDataSaver())
-        assertEquals(DnsPreset.ADGUARD.servers, settings.effectiveDnsServers())
-        assertEquals(DpiPreset.LIGHT, settings.effectiveDpiPreset())
+        val filterActiveConf = PerdeConfigCodec.buildWarpRuntimeConf(
+            identity = identity,
+            endpoint = "162.159.192.1:2408",
+            dpiPreset = filterActiveSettings.effectiveDpiPreset(),
+            settings = filterActiveSettings,
+        )
+        assertFalse("ULTRA data saver must omit PersistentKeepalive", filterActiveConf.contains("PersistentKeepalive"))
+        assertTrue(filterActiveConf.contains("DNS = 1.1.1.1, 1.0.0.1"))
+
+        val adGuardFallbackSettings = filterActiveSettings.copy(
+            filter = FilterSettings(acik = true, yedekDns = true),
+        )
+        assertTrue(adGuardFallbackSettings.isDnsOverriddenByDataSaver())
+        assertEquals(DnsPreset.ADGUARD.servers, adGuardFallbackSettings.effectiveDnsServers())
+
+        val filterOffSettings = filterActiveSettings.copy(
+            filter = FilterSettings(acik = false),
+        )
+        assertTrue(filterOffSettings.isDnsOverriddenByDataSaver())
+        assertEquals(DnsPreset.ADGUARD.servers, filterOffSettings.effectiveDnsServers())
 
         val conf = PerdeConfigCodec.buildWarpRuntimeConf(
             identity = identity,
             endpoint = "162.159.192.1:2408",
-            dpiPreset = settings.effectiveDpiPreset(),
-            settings = settings,
+            dpiPreset = filterOffSettings.effectiveDpiPreset(),
+            settings = filterOffSettings,
         )
 
         assertFalse("ULTRA data saver must omit PersistentKeepalive", conf.contains("PersistentKeepalive"))
@@ -310,9 +332,33 @@ class PerdeConfigCodecTest {
             Endpoint = 198.51.100.5:51820
             AllowedIPs = 0.0.0.0/0
         """.trimIndent()
+        val runtimeWithFilterOn = PerdeConfigCodec.buildCustomRuntimeConf(
+            CustomProfile("c5", "NoDns", withoutDns, 1L),
+            AppSettings(
+                dataSaverPreset = DataSaverPreset.LIGHT,
+                dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+                filter = FilterSettings(acik = true, yedekDns = false),
+            ),
+        )
+        assertTrue(runtimeWithFilterOn.contains("DNS = 1.1.1.1, 1.0.0.1"))
+
+        val runtimeWithBackupDns = PerdeConfigCodec.buildCustomRuntimeConf(
+            CustomProfile("c5", "NoDns", withoutDns, 1L),
+            AppSettings(
+                dataSaverPreset = DataSaverPreset.LIGHT,
+                dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+                filter = FilterSettings(acik = true, yedekDns = true),
+            ),
+        )
+        assertTrue(runtimeWithBackupDns.contains("DNS = 94.140.14.14, 94.140.15.15"))
+
         val runtimeWithoutDns = PerdeConfigCodec.buildCustomRuntimeConf(
             CustomProfile("c5", "NoDns", withoutDns, 1L),
-            AppSettings(dataSaverPreset = DataSaverPreset.LIGHT, dnsPreset = DnsPreset.CLOUDFLARE_FAST),
+            AppSettings(
+                dataSaverPreset = DataSaverPreset.LIGHT,
+                dnsPreset = DnsPreset.CLOUDFLARE_FAST,
+                filter = FilterSettings(acik = false),
+            ),
         )
         assertTrue(runtimeWithoutDns.contains("DNS = 94.140.14.14, 94.140.15.15"))
     }

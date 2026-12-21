@@ -23,18 +23,52 @@ class UpdateReceiver : BroadcastReceiver() {
             SONUC -> when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     app.container.updater.yaz(UpdateState.OnayBekliyor)
-                    IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                        ?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    val onay = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+                    if (onay == null) {
+                        geriBaglanSil(context)
+                        app.container.updater.yaz(UpdateState.Hata("Kurulum ekranı açılamadı"))
+                    } else {
+                        try {
+                            context.startActivity(onay.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {
+                            geriBaglanSil(context)
+                            app.container.updater.yaz(UpdateState.Hata("Kurulum onayı açılamadı"))
+                        }
+                    }
                 }
 
                 PackageInstaller.STATUS_SUCCESS -> app.container.updater.yaz(UpdateState.Tamam("Güncellendi"))
-                PackageInstaller.STATUS_FAILURE_ABORTED -> app.container.updater.yaz(UpdateState.Hata("Kurulum iptal edildi"))
-                PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                    geriBaglanSil(context)
+                    app.container.updater.yaz(UpdateState.Hata("Kurulum iptal edildi"))
+                }
+                PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+                    geriBaglanSil(context)
                     app.container.updater.yaz(UpdateState.Hata("Kurulu sürümün imzası farklı"))
+                }
+                PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                    geriBaglanSil(context)
+                    app.container.updater.yaz(UpdateState.Hata("Yetersiz depolama alanı"))
+                }
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> {
+                    geriBaglanSil(context)
+                    app.container.updater.yaz(UpdateState.Hata("Kurulum sistem tarafından engellendi"))
+                }
+                PackageInstaller.STATUS_FAILURE_INVALID -> {
+                    geriBaglanSil(context)
+                    app.container.updater.yaz(UpdateState.Hata("Kurulum paketi geçersiz"))
+                }
 
-                else -> app.container.updater.yaz(UpdateState.Hata("Kurulamadı"))
+                else -> {
+                    geriBaglanSil(context)
+                    app.container.updater.yaz(UpdateState.Hata("Kurulamadı"))
+                }
             }
         }
+    }
+
+    private fun geriBaglanSil(context: Context) {
+        AppUpdater.tercih(context).edit().remove(AppUpdater.GERI_BAGLAN).apply()
     }
 
     companion object {

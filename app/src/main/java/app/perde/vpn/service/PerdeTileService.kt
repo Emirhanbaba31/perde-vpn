@@ -37,7 +37,7 @@ object TileStateMapper {
                 val coloSuffix = uiState.trace?.colo?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                 TileRenderModel(
                     tileState = Tile.STATE_ACTIVE,
-                    label = "Perde",
+                    label = "Kadife",
                     subtitle = "Korunuyor$coloSuffix",
                 )
             }
@@ -46,20 +46,20 @@ object TileStateMapper {
                 val suffix = if (status.totalAttempts > 1) " (${status.attempt}/${status.totalAttempts})" else ""
                 TileRenderModel(
                     tileState = Tile.STATE_ACTIVE,
-                    label = "Perde",
+                    label = "Kadife",
                     subtitle = "Bağlanıyor$suffix",
                 )
             }
 
             is TunnelStatus.Error -> TileRenderModel(
                 tileState = Tile.STATE_INACTIVE,
-                label = "Perde",
+                label = "Kadife",
                 subtitle = "Hata",
             )
 
             TunnelStatus.Disconnected -> TileRenderModel(
                 tileState = Tile.STATE_INACTIVE,
-                label = "Perde",
+                label = "Kadife",
                 subtitle = "Kapalı",
             )
         }

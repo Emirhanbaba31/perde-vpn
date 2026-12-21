@@ -12,13 +12,18 @@ object NativeFilter {
     @Volatile
     private var baglanti: ConnectivityManager? = null
 
+    @Volatile
+    var hazir: Boolean = false
+        private set
+
     /** Süzgeçsiz bir çekirdekle derlendiyse false; uygulama AdGuard DNS'e düşer. */
     fun yukle(cm: ConnectivityManager?): Boolean {
         baglanti = cm
         return try {
             System.loadLibrary("am-go")
-            kur()
+            kur().also { hazir = it }
         } catch (_: UnsatisfiedLinkError) {
+            hazir = false
             false
         }
     }

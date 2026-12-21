@@ -28,34 +28,36 @@ func (s *Suzgec) gunuCevir(t time.Time) {
 
 // yaz, bir sorguyu kaydeder. Aynı adın A/AAAA/HTTPS sorguları tek istek sayılır.
 func (s *Suzgec) yaz(ad string, tur Tur, uid int32, _ uint16) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	t := s.Simdi()
-	s.gunuCevir(t)
 	ms := t.UnixMilli()
+	s.mu.Lock()
+	s.gunuCevir(t)
 	for i := len(s.olay) - 1; i >= 0 && i >= len(s.olay)-12; i-- {
 		o := &s.olay[i]
-		if o.Ad == ad && ms-o.Zaman < 2000 {
+		if o.Ad == ad && o.Tur == tur && ms >= o.Zaman && ms-o.Zaman < 2000 {
 			if o.Uid < 0 {
 				o.Uid = uid
 			}
+			s.mu.Unlock()
 			return
 		}
 	}
 	s.gun.Toplam++
 	s.ekle(ad, tur, uid, ms)
-	s.belkiKaydet(t)
+	yol, veri, ks := s.kayitHazirla(t)
+	s.mu.Unlock()
+	s.dosyayaYaz(yol, veri, ks)
 }
 
 // yazCevap, izinli yazılmış bir isteği CNAME yüzünden engelliye çevirir.
 func (s *Suzgec) yazCevap(ad string, tur Tur, _ uint16) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	t := s.Simdi()
+	s.mu.Lock()
 	s.gunuCevir(t)
 	for i := len(s.olay) - 1; i >= 0 && i >= len(s.olay)-60; i-- {
 		if s.olay[i].Ad == ad {
 			if s.olay[i].Tur != TurYok {
+				s.mu.Unlock()
 				return
 			}
 			s.olay = slices.Delete(s.olay, i, i+1)
@@ -63,7 +65,12 @@ func (s *Suzgec) yazCevap(ad string, tur Tur, _ uint16) {
 		}
 	}
 	s.ekle(ad, tur, -1, t.UnixMilli())
-	s.belkiKaydet(t)
+	if s.gun.Engel > s.gun.Toplam {
+		s.gun.Toplam = s.gun.Engel
+	}
+	yol, veri, ks := s.kayitHazirla(t)
+	s.mu.Unlock()
+	s.dosyayaYaz(yol, veri, ks)
 }
 
 func (s *Suzgec) ekle(ad string, tur Tur, uid int32, ms int64) {
@@ -129,33 +136,54 @@ func (s *Suzgec) DosyaAc(yol string) {
 	}
 }
 
-func (s *Suzgec) belkiKaydet(t time.Time) {
-	if t.Sub(s.kayit) >= kayitArasi {
-		s.kaydet(t)
+// kayitHazirla, mu tutulurken çağrılır; dosya yazımını kilit dışına alır.
+func (s *Suzgec) kayitHazirla(t time.Time) (string, []byte, uint64) {
+	if t.Sub(s.kayit) < kayitArasi {
+		return "", nil, 0
 	}
+	return s.kayitAnlik(t)
 }
 
-func (s *Suzgec) kaydet(t time.Time) {
+func (s *Suzgec) kayitAnlik(t time.Time) (string, []byte, uint64) {
 	s.kayit = t
 	if s.yol == "" {
+		return "", nil, 0
+	}
+	b, err := json.Marshal(s.gun)
+	if err != nil {
+		return "", nil, 0
+	}
+	s.kayitSira++
+	return s.yol, b, s.kayitSira
+}
+
+func (s *Suzgec) dosyayaYaz(yol string, b []byte, ks uint64) {
+	if yol == "" || b == nil {
 		return
 	}
-	if b, err := json.Marshal(s.gun); err == nil && os.WriteFile(s.yol+".yeni", b, 0o600) == nil {
-		os.Rename(s.yol+".yeni", s.yol)
+	s.kayitMu.Lock()
+	defer s.kayitMu.Unlock()
+	if ks <= s.yazilanSira {
+		return
+	}
+	if os.WriteFile(yol+".yeni", b, 0o600) == nil && os.Rename(yol+".yeni", yol) == nil {
+		s.yazilanSira = ks
 	}
 }
 
 func (s *Suzgec) Kaydet() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.kaydet(s.Simdi())
+	yol, veri, ks := s.kayitAnlik(s.Simdi())
+	s.mu.Unlock()
+	s.dosyayaYaz(yol, veri, ks)
 }
 
 // Temizle, bugünün kaydını ve olay listesini siler.
 func (s *Suzgec) Temizle() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.olay = nil
 	s.gun = gunluk{Gun: s.gunNo(s.Simdi()), Adlar: map[string]int{}}
-	s.kaydet(s.Simdi())
+	yol, veri, ks := s.kayitAnlik(s.Simdi())
+	s.mu.Unlock()
+	s.dosyayaYaz(yol, veri, ks)
 }

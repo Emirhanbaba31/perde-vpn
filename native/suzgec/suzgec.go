@@ -54,13 +54,16 @@ type Suzgec struct {
 	listeler atomic.Pointer[[]*Liste]
 	kural    atomic.Pointer[kurallar]
 
-	mu     sync.Mutex
-	sira   uint64
-	olay   []Olay
-	gun    gunluk
-	yol    string
-	kayit  time.Time
-	muaf   map[muafAnahtar]int64
+	mu          sync.Mutex
+	kayitMu     sync.Mutex
+	kayitSira   uint64
+	yazilanSira uint64
+	sira        uint64
+	olay    []Olay
+	gun     gunluk
+	yol     string
+	kayit   time.Time
+	muaf    map[muafAnahtar]int64
 }
 
 type muafAnahtar struct {
@@ -115,7 +118,10 @@ func (s *Suzgec) KuralYaz(metin string) {
 				k.uid[int32(u)] = true
 			}
 		} else if len(f) == 3 && (f[0] == "a" || f[0] == "d") {
-			b, _ := strconv.ParseInt(f[2], 10, 64)
+			b, err := strconv.ParseInt(f[2], 10, 64)
+			if err != nil || b < 0 {
+				continue
+			}
 			if ad := Duzelt(f[1]); ad != "" {
 				k.ad[ad] = kural{f[0] == "a", b}
 			}
@@ -158,8 +164,9 @@ var dohAdres = func() map[netip.Addr]bool {
 	m := map[netip.Addr]bool{}
 	for _, a := range strings.Fields(`1.1.1.1 1.0.0.1 1.1.1.2 1.0.0.2 1.1.1.3 1.0.0.3 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112
  94.140.14.14 94.140.15.15 94.140.14.140 208.67.222.222 208.67.220.220 162.159.61.3 162.159.61.4 172.64.41.3 172.64.41.4 76.76.2.0 76.76.10.0
- 2606:4700:4700::1111 2606:4700:4700::1001 2606:4700:4700::1112 2606:4700:4700::1002 2001:4860:4860::8888 2001:4860:4860::8844
- 2620:fe::fe 2620:fe::9 2803:f800:53::3 2803:f800:53::4 2a06:98c1:52::3 2a06:98c1:52::4 2a10:50c0::ad1:ff 2a10:50c0::ad2:ff`) {
+ 2606:4700:4700::1111 2606:4700:4700::1001 2606:4700:4700::1112 2606:4700:4700::1002 2606:4700:4700::1113 2606:4700:4700::1003
+ 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe 2620:fe::9 2620:119:35::35 2620:119:53::53
+ 2803:f800:53::3 2803:f800:53::4 2a06:98c1:52::3 2a06:98c1:52::4 2a10:50c0::ad1:ff 2a10:50c0::ad2:ff 2a10:50c0::bad1:ff 2a10:50c0::bad2:ff`) {
 		m[netip.MustParseAddr(a)] = true
 	}
 	return m
@@ -175,17 +182,34 @@ func (s *Suzgec) Giden(b []byte, bas int) (cevap []byte, dusur bool) {
 	if !ok {
 		return nil, false
 	}
-	if p.hedP == 53 && p.proto == protoUDP {
-		return s.dnsGiden(p, bas)
+	if p.hedP == 53 {
+		if p.proto == protoUDP {
+			if p.frag {
+				if muaflar := s.kural.Load().uid; len(muaflar) > 0 && muaflar[s.uid(p)] {
+					return nil, false
+				}
+				return nil, true
+			}
+			return s.dnsGiden(p, bas)
+		}
+		if p.proto == protoTCP {
+			if muaflar := s.kural.Load().uid; len(muaflar) > 0 && muaflar[s.uid(p)] {
+				return nil, false
+			}
+			if p.frag {
+				return nil, true
+			}
+			return rstKur(bas, p), true
+		}
 	}
-	if !s.DotEngel.Load() || (p.hedP != 853 && (p.hedP != 443 || !dohAdres[p.hed])) {
+	if !s.DotEngel.Load() || (p.hedP != 853 && (p.hedP != 443 || !dohAdres[p.hed.Unmap()])) {
 		return nil, false
 	}
 	u := s.uid(p)
 	if (u >= 0 && (u == s.KendiUid.Load() || s.kural.Load().uid[u])) || (u < 0 && p.hedP == 443 && p.proto == protoTCP) {
 		return nil, false
 	}
-	if p.proto == protoTCP {
+	if p.proto == protoTCP && !p.frag {
 		return rstKur(bas, p), true
 	}
 	return nil, true
@@ -206,8 +230,9 @@ func (s *Suzgec) dnsGiden(p paket, bas int) ([]byte, bool) {
 	tur, izinli := s.Bak(q.ad)
 	id := uint16(p.yuk[0])<<8 | uint16(p.yuk[1])
 	// Uygulaması muaf olan sorgu, cevabındaki CNAME yüzünden de engellenmesin.
+	u := int32(-1)
 	if muaflar := s.kural.Load().uid; tur != TurYok || len(muaflar) > 0 {
-		u := s.uid(p)
+		u = s.uid(p)
 		if muaflar[u] {
 			s.muafEkle(p.kayP, id)
 			return nil, false
@@ -220,18 +245,18 @@ func (s *Suzgec) dnsGiden(p paket, bas int) ([]byte, bool) {
 	if izinli {
 		s.muafEkle(p.kayP, id)
 	}
-	s.yaz(q.ad, TurYok, -1, q.tip)
+	s.yaz(q.ad, TurYok, u, q.tip)
 	return nil, false
 }
 
-// Gelen, tünelden dönen DNS cevabında gizlenmiş (CNAME) izleyici arar.
+// Gelen, tünelden dönen DNS cevabında gizlenmiş (CNAME/SVCB/HTTPS) izleyici arar.
 // Boş olmayan dönüş, asıl paketin yerine yazılacak pakettir.
 func (s *Suzgec) Gelen(b []byte, bas int) []byte {
 	if !s.Acik.Load() || len(b) < 28 {
 		return nil
 	}
 	p, ok := paketOku(b)
-	if !ok || p.proto != protoUDP || p.kayP != 53 {
+	if !ok || p.frag || p.proto != protoUDP || p.kayP != 53 {
 		return nil
 	}
 	q, ok := soruOku(p.yuk, true)
@@ -261,6 +286,9 @@ func (s *Suzgec) muafEkle(port, id uint16) {
 				delete(s.muaf, k)
 			}
 		}
+	}
+	if len(s.muaf) >= 4096 {
+		return
 	}
 	s.muaf[muafAnahtar{port, id}] = simdi + 15
 }
