@@ -13,3 +13,6 @@
 /keystore.properties
 *.jks
 *.keystore
+
+/native/.is/
+/app/src/main/jniLibs/

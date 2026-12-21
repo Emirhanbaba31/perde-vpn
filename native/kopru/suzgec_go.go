@@ -1,0 +1,122 @@
+package vpn
+
+/*
+#include <stdlib.h>
+extern int suzgecUid(int proto, const char *kay, int kayP, const char *hed, int hedP);
+*/
+import "C"
+import (
+	"net/netip"
+	"strings"
+	"unsafe"
+
+	"github.com/amnezia-vpn/amneziawg-android/shared"
+	"github.com/amnezia-vpn/amneziawg-android/suzgec"
+	"github.com/amnezia-vpn/amneziawg-go/tun"
+)
+
+var suz = func() *suzgec.Suzgec {
+	s := suzgec.Yeni()
+	s.UidBul = func(proto uint8, kay, hed netip.AddrPort) int32 {
+		k, h := C.CString(kay.Addr().String()), C.CString(hed.Addr().String())
+		defer C.free(unsafe.Pointer(k))
+		defer C.free(unsafe.Pointer(h))
+		return int32(C.suzgecUid(C.int(proto), k, C.int(kay.Port()), h, C.int(hed.Port())))
+	}
+	return s
+}()
+
+// suzCihaz, tünel cihazını sarar: giden DNS'i okurken, dönen DNS'i yazarken inceler.
+type suzCihaz struct {
+	tun.Device
+}
+
+const suzBas = 32 // çekirdeğin paket önünde istediği boşluk için pay
+
+func (c suzCihaz) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	for {
+		n, err := c.Device.Read(bufs, sizes, offset)
+		if err != nil || !suz.Acik.Load() {
+			return n, err
+		}
+		kalan := 0
+		for i := 0; i < n; i++ {
+			if sizes[i] == 0 {
+				continue
+			}
+			cevap, dusur := suz.Giden(bufs[i][offset:offset+sizes[i]], suzBas)
+			if cevap != nil {
+				c.Device.Write([][]byte{cevap}, suzBas)
+			}
+			if dusur {
+				sizes[i] = 0 // çekirdek boş paketi atlar
+			} else {
+				kalan++
+			}
+		}
+		if kalan > 0 {
+			return n, nil
+		}
+	}
+}
+
+func (c suzCihaz) Write(bufs [][]byte, offset int) (int, error) {
+	if suz.Acik.Load() {
+		for i, b := range bufs {
+			if len(b) <= offset {
+				continue
+			}
+			if yeni := suz.Gelen(b[offset:], offset); yeni != nil {
+				bufs[i] = yeni
+			}
+		}
+	}
+	return c.Device.Write(bufs, offset)
+}
+
+// C'den gelen metin çağrı bitince geçersizdir; saklanacaksa kopyalanır.
+
+//export suzgecAyar
+func suzgecAyar(acik, dotEngel, kendiUid int32, dilimSn int64) {
+	suz.DotEngel.Store(dotEngel != 0)
+	suz.KendiUid.Store(kendiUid)
+	suz.DilimSn.Store(dilimSn)
+	suz.Acik.Store(acik != 0)
+}
+
+//export suzgecListe
+func suzgecListe(tanim string) int32 {
+	n, err := suz.ListeleriYukle(strings.Clone(tanim))
+	if err != nil {
+		shared.LogError("Suzgec", "Liste yuklenemedi: %v", err)
+		return -1
+	}
+	return int32(n)
+}
+
+//export suzgecKural
+func suzgecKural(metin string) { suz.KuralYaz(strings.Clone(metin)) }
+
+//export suzgecDosya
+func suzgecDosya(yol string) { suz.DosyaAc(strings.Clone(yol)) }
+
+//export suzgecDurum
+func suzgecDurum(sonra int64) *C.char { return C.CString(suz.Durum(uint64(sonra))) }
+
+//export suzgecKaydet
+func suzgecKaydet(temizle int32) {
+	if temizle != 0 {
+		suz.Temizle()
+	} else {
+		suz.Kaydet()
+	}
+}
+
+//export suzgecDene
+func suzgecDene(ad string) int32 {
+	tur, izinli := suz.Bak(suzgec.Duzelt(ad))
+	if izinli {
+		return -1
+	}
+	return int32(tur)
+}

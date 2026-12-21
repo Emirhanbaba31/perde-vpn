@@ -1,0 +1,29 @@
+name: Tunnel core
+on:
+  push:
+    branches: [kadife]
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_call:
+  workflow_dispatch:
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        abi: [test, arm64-v8a, armeabi-v7a, x86_64, x86]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ matrix.abi }}-${{ hashFiles('native/**') }}
+          restore-keys: go-${{ matrix.abi }}-
+      - run: ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME} bash native/derle.sh ${{ matrix.abi }} cikti
+      - if: matrix.abi != 'test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: jni-${{ matrix.abi }}
+          path: cikti/**/*.so
