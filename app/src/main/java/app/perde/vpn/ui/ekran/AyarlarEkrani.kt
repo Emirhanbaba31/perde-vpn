@@ -41,7 +41,10 @@ private val VeriNotlari = listOf(
     "En az veri. Boşta bağlantı uyur, ilk istek biraz gecikebilir.",
 )
 
-private fun zamanYaz(ms: Long) = SimpleDateFormat("d MMMM HH.mm", Locale.forLanguageTag("tr-TR")).format(Date(ms))
+private val zamanFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMMM HH.mm", Locale.forLanguageTag("tr-TR"))
+}
+private fun zamanYaz(ms: Long): String = zamanFormat.get()!!.format(Date(ms))
 
 @Composable
 fun AyarlarEkrani(

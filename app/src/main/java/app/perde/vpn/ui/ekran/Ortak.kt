@@ -126,11 +126,13 @@ fun AnahtarSatiri(baslik: String, alt: String?, acik: Boolean, onDegis: (Boolean
 
 /** Bölümler ekrana sırayla yükselerek girer. */
 @Composable
-fun Giris(sira: Int, icerik: @Composable ColumnScope.() -> Unit) {
+fun Giris(sira: Int, atla: Boolean = false, icerik: @Composable ColumnScope.() -> Unit) {
     val az = LocalAzHareket.current
-    val a = remember { Animatable(if (az) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (a.value < 1f) {
+    val a = remember { Animatable(if (az || atla) 1f else 0f) }
+    LaunchedEffect(atla) {
+        if (atla) {
+            a.snapTo(1f)
+        } else if (a.value < 1f) {
             delay(140L + sira.coerceAtMost(6) * 65L)
             a.animateTo(1f, tween(850, easing = Yumusak))
         }

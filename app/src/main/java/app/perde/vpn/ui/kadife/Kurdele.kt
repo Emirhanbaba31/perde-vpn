@@ -6,7 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,19 +26,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -65,6 +68,7 @@ private class KurdeleAnim {
     var velPx: Float = 0f
     var amp: Float = 0.35f
     var hold: Boolean = false
+    val uyanSinyal = Channel<Unit>(Channel.CONFLATED)
     val tick = mutableLongStateOf(0L)
 }
 
@@ -111,6 +115,7 @@ fun Kurdele(
             anim.flipStartSec = anim.nowSec
             anim.amp = if (azHareket) 0f else 1.5f
             anim.tick.longValue++
+            anim.uyanSinyal.trySend(Unit)
         }
     }
 
@@ -118,6 +123,18 @@ fun Kurdele(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var sonCizimNs = 0L
             while (true) {
+                val hareketli = anim.hold ||
+                    anim.amp > 0.4f ||
+                    abs(anim.pullPx) > 0.25f ||
+                    abs(anim.velPx) > 0.1f ||
+                    (!azHareket && (anim.nowSec - anim.flipStartSec) < 1.3)
+                if (sonCizimNs != 0L && !hareketli) {
+                    if (azHareket) {
+                        anim.uyanSinyal.receive()
+                    } else {
+                        withTimeoutOrNull(30L) { anim.uyanSinyal.receive() }
+                    }
+                }
                 withFrameNanos { simdiNs ->
                     if (anim.originNs == 0L) anim.originNs = simdiNs
                     anim.nowSec = (simdiNs - anim.originNs) * 1e-9
@@ -127,17 +144,8 @@ fun Kurdele(
                     anim.velPx += springForce
                     anim.velPx *= 0.84f
                     if (!anim.hold) anim.pullPx += anim.velPx
-
-                    val hareketli = anim.hold ||
-                        anim.amp > 0.4f ||
-                        abs(anim.pullPx) > 0.25f ||
-                        abs(anim.velPx) > 0.1f ||
-                        (anim.nowSec - anim.flipStartSec) < 1.3
-                    val gecenNs = simdiNs - sonCizimNs
-                    if (sonCizimNs == 0L || hareketli || (!azHareket && gecenNs >= 30_000_000L)) {
-                        sonCizimNs = simdiNs
-                        anim.tick.longValue++
-                    }
+                    sonCizimNs = simdiNs
+                    anim.tick.longValue++
                 }
             }
         }
@@ -168,14 +176,18 @@ fun Kurdele(
     val ptsSide = remember(dilimSayisi) { IntArray(dilimSayisi + 1) }
     val golgeYolu = remember { Path() }
     val centikYolu = remember { Path() }
+    val satenPaint = remember { android.graphics.Paint() }
+    val dikisPaint = remember { android.graphics.Paint() }
+    val satenPos = remember { floatArrayOf(0.00f, 0.12f, 0.60f, 1.00f) }
+    val satenRenkler = remember { IntArray(4) }
 
     val erisimMetni = if (ipucu.isNotBlank()) "$yazi, $ipucu" else yazi
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = erisimMetni
                 onClick {
@@ -185,14 +197,15 @@ fun Kurdele(
             }
             .pointerInput(esikPx, dokunmaPayPx, maxCekPx) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val ilk = awaitFirstDown(requireUnconsumed = false)
+                    val baslangicKoyu = koyuGuncel
                     var toplamDy = 0f
                     var cekmeBasladi = false
                     var tamamlandi = false
 
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: break
+                        val change = event.changes.firstOrNull { it.id == ilk.id } ?: break
                         if (!change.pressed) {
                             tamamlandi = true
                             break
@@ -206,21 +219,25 @@ fun Kurdele(
                                 anim.hold = true
                                 anim.pullPx = toplamDy * 0.62f
                                 anim.amp = 0.8f
-                                val ilerleme = if (koyuGuncel) {
-                                    (-toplamDy / esikPx).coerceIn(0f, 1f)
-                                } else {
-                                    (toplamDy / esikPx).coerceIn(0f, 1f)
+                                anim.uyanSinyal.trySend(Unit)
+                                if (koyuGuncel == baslangicKoyu) {
+                                    val ilerleme = if (baslangicKoyu) {
+                                        (-toplamDy / esikPx).coerceIn(0f, 1f)
+                                    } else {
+                                        (toplamDy / esikPx).coerceIn(0f, 1f)
+                                    }
+                                    onCekGuncel(ilerleme)
                                 }
-                                onCekGuncel(ilerleme)
                             }
                         }
                     }
 
                     anim.hold = false
+                    anim.uyanSinyal.trySend(Unit)
                     if (!cekmeBasladi && tamamlandi) {
                         onDokunGuncel()
                     } else if (cekmeBasladi) {
-                        val asildi = tamamlandi && if (koyuGuncel) {
+                        val asildi = tamamlandi && koyuGuncel == baslangicKoyu && if (baslangicKoyu) {
                             toplamDy < -esikPx
                         } else {
                             toplamDy > esikPx
@@ -231,6 +248,7 @@ fun Kurdele(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val dar = maxWidth < 332.dp
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -294,53 +312,45 @@ fun Kurdele(
             val dikisKalinlik = 1.3.dp.toPx()
             val ortme = 0.7f
 
-            for (i in 0 until dilimSayisi) {
-                val u = i.toFloat() / dilimSayisi
-                val x = ptsX[i]
-                val y = ptsY[i]
-                val hh = ptsH[i]
-                val absK = ptsK[i]
-                val side = ptsSide[i]
-                val sl = (ptsY[i + 1] - y) / max(dilimGen, 0.001f)
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                for (i in 0 until dilimSayisi) {
+                    val u = i.toFloat() / dilimSayisi
+                    val x = ptsX[i]
+                    val y = ptsY[i]
+                    val hh = ptsH[i]
+                    val absK = ptsK[i]
+                    val side = ptsSide[i]
+                    val sl = (ptsY[i + 1] - y) / max(dilimGen, 0.001f)
 
-                var l = 0.5f + 0.5f * sin(u * 9.5f + sl * 5f + t * 0.35f + pullDp * 0.02f)
-                val glint = (0.5f + 0.5f * sin(u * 23f - t * 0.6f + sl * 9f)).pow(6f)
-                l = l.pow(2.2f) * 0.62f + 0.30f + 0.22f * glint
-                l += (1f - absK) * 0.35f - sl * 0.55f
-                l = l.coerceIn(0f, 1f)
+                    var l = 0.5f + 0.5f * sin(u * 9.5f + sl * 5f + t * 0.35f + pullDp * 0.02f)
+                    val glint = (0.5f + 0.5f * sin(u * 23f - t * 0.6f + sl * 9f)).pow(6f)
+                    l = l.pow(2.2f) * 0.62f + 0.30f + 0.22f * glint
+                    l += (1f - absK) * 0.35f - sl * 0.55f
+                    l = l.coerceIn(0f, 1f)
 
-                val c0 = satenRenk(side, (l * 0.82f).coerceIn(0f, 1f))
-                val c1 = satenRenk(side, (l * 1.06f).coerceIn(0f, 1f))
-                val c2 = satenRenk(side, l)
-                val c3 = satenRenk(side, (l * 0.60f).coerceIn(0f, 1f))
-                val ww = dilimGen + ortme
+                    satenRenkler[0] = satenRenkInt(side, (l * 0.82f).coerceIn(0f, 1f))
+                    satenRenkler[1] = satenRenkInt(side, (l * 1.06f).coerceIn(0f, 1f))
+                    satenRenkler[2] = satenRenkInt(side, l)
+                    satenRenkler[3] = satenRenkInt(side, (l * 0.60f).coerceIn(0f, 1f))
+                    val ww = dilimGen + ortme
 
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.00f to c0,
-                        0.12f to c1,
-                        0.60f to c2,
-                        1.00f to c3,
-                        startY = y - hh,
-                        endY = y + hh,
-                    ),
-                    topLeft = Offset(x, y - hh),
-                    size = Size(ww, hh * 2f),
-                )
-
-                if (i % 3 != 2 && i > 5 && i < dilimSayisi - 6 && absK > 0.35f) {
-                    val dikisRenk = if (side == 1) Color(0x88B8AB9A) else Color(0xAA7D705D)
-                    drawRect(
-                        color = dikisRenk,
-                        topLeft = Offset(x, y - hh + dikisUstOffset * absK),
-                        size = Size(ww, dikisKalinlik),
+                    satenPaint.shader = android.graphics.LinearGradient(
+                        x, y - hh, x, y + hh,
+                        satenRenkler, satenPos,
+                        android.graphics.Shader.TileMode.CLAMP,
                     )
-                    drawRect(
-                        color = dikisRenk,
-                        topLeft = Offset(x, y + hh - dikisAltOffset * absK),
-                        size = Size(ww, dikisKalinlik),
-                    )
+                    nc.drawRect(x, y - hh, x + ww, y + hh, satenPaint)
+
+                    if (i % 3 != 2 && i > 5 && i < dilimSayisi - 6 && absK > 0.35f) {
+                        dikisPaint.color = if (side == 1) 0x88B8AB9A.toInt() else 0xAA7D705D.toInt()
+                        val ustY = y - hh + dikisUstOffset * absK
+                        val altY = y + hh - dikisAltOffset * absK
+                        nc.drawRect(x, ustY, x + ww, ustY + dikisKalinlik, dikisPaint)
+                        nc.drawRect(x, altY, x + ww, altY + dikisKalinlik, dikisPaint)
+                    }
                 }
+                satenPaint.shader = null
             }
 
             // İki uçtaki V çentik kesimleri
@@ -368,19 +378,23 @@ fun Kurdele(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = if (dar) 32.dp else 40.dp)
                 .graphicsLayer {
                     anim.tick.longValue
                     translationY = anim.pullPx * 0.5f
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = yazi,
-                style = KadifeYazi.kurdele.copy(color = baslikRenk),
+                style = KadifeYazi.kurdele.copy(
+                    color = baslikRenk,
+                    fontSize = if (dar) 23.sp else KadifeYazi.kurdele.fontSize,
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             if (ipucu.isNotEmpty()) {
                 Text(
@@ -388,7 +402,7 @@ fun Kurdele(
                     style = TextStyle(
                         fontFamily = KadifeYazi.albertOrta,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
+                        fontSize = if (dar) 13.sp else 14.sp,
                         color = ipucuRenk,
                     ),
                     maxLines = 1,
@@ -404,18 +418,18 @@ private fun smoothstepKurdele(x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-private fun satenRenk(side: Int, v: Float): Color {
-    val r: Float
-    val g: Float
-    val b: Float
+private fun satenRenkInt(side: Int, v: Float): Int {
+    val r: Int
+    val g: Int
+    val b: Int
     if (side == 1) {
-        r = (26f + (92f - 26f) * v) / 255f
-        g = (22f + (81f - 22f) * v) / 255f
-        b = (21f + (75f - 21f) * v) / 255f
+        r = (26f + (92f - 26f) * v).toInt().coerceIn(0, 255)
+        g = (22f + (81f - 22f) * v).toInt().coerceIn(0, 255)
+        b = (21f + (75f - 21f) * v).toInt().coerceIn(0, 255)
     } else {
-        r = (176f + (255f - 176f) * v) / 255f
-        g = (163f + (252f - 163f) * v) / 255f
-        b = (145f + (245f - 145f) * v) / 255f
+        r = (176f + (255f - 176f) * v).toInt().coerceIn(0, 255)
+        g = (163f + (252f - 163f) * v).toInt().coerceIn(0, 255)
+        b = (145f + (245f - 145f) * v).toInt().coerceIn(0, 255)
     }
-    return Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), 1f)
+    return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 }

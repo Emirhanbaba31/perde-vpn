@@ -35,6 +35,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -129,6 +131,7 @@ class KumasState {
     internal var activeHits: Int = 0
     internal var reduced: Float = 0f
     internal var uyan: Boolean = true
+    internal val uyanSinyal = Channel<Unit>(Channel.CONFLATED)
     internal val kareTick = mutableLongStateOf(0L)
 
     fun hedef(cover: Float, calm: Float, x: Float, y: Float, zoom: Float, tilt: Float) {
@@ -139,12 +142,14 @@ class KumasState {
         if (zoom.isFinite()) this.camZoom.t = zoom.coerceIn(0.65f, 1.85f)
         if (tilt.isFinite()) this.camTilt.t = tilt.coerceIn(-1.5f, 1.5f)
         uyan = true
+        uyanSinyal.trySend(Unit)
     }
 
     fun isik(x: Float, y: Float) {
         if (x.isFinite()) lightX.t = x.coerceIn(-0.5f, 1.5f)
         if (y.isFinite()) lightY.t = y.coerceIn(-0.5f, 1.5f)
         uyan = true
+        uyanSinyal.trySend(Unit)
     }
 
     fun darbe(x: Float, y: Float, guc: Float = 1f) {
@@ -158,6 +163,7 @@ class KumasState {
         slot.seed = Random.nextFloat()
         activeHits = sayAktifDarbe()
         uyan = true
+        uyanSinyal.trySend(Unit)
     }
 
     fun bas(x: Float, y: Float, acik: Boolean) {
@@ -177,6 +183,7 @@ class KumasState {
             pressStr.t = 0f
         }
         uyan = true
+        uyanSinyal.trySend(Unit)
     }
 
     private fun sayAktifDarbe(): Int {
@@ -278,13 +285,20 @@ fun Kumas(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var sonCizimNs = 0L
             while (true) {
+                if (sonCizimNs != 0L && !state.mesgulMu()) {
+                    if (etkinAzHareket) {
+                        state.uyanSinyal.receive()
+                    } else {
+                        withTimeoutOrNull(IDLE_INTERVAL_NS / 1_000_000L) {
+                            state.uyanSinyal.receive()
+                        }
+                    }
+                }
                 withFrameNanos { simdiNs ->
                     val gecenNs = if (sonCizimNs == 0L) 16_000_000L else (simdiNs - sonCizimNs)
-                    if (sonCizimNs == 0L || state.mesgulMu() || gecenNs >= IDLE_INTERVAL_NS) {
-                        val dt = (gecenNs * 1e-9f).coerceIn(0.001f, 0.05f)
-                        state.adim(dt, etkinAzHareket)
-                        sonCizimNs = simdiNs
-                    }
+                    val dt = (gecenNs * 1e-9f).coerceIn(0.001f, 0.05f)
+                    state.adim(dt, etkinAzHareket)
+                    sonCizimNs = simdiNs
                 }
             }
         }

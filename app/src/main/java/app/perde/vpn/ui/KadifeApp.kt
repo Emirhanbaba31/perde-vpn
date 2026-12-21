@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -47,9 +46,12 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -83,17 +85,16 @@ import kotlin.math.abs
 @Composable
 fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
     var ekran by rememberSaveable { mutableStateOf(Ekran.ANA) }
+    var uygulamalarUst by rememberSaveable { mutableStateOf(Ekran.AYARLAR) }
     val kumas = rememberKumasState()
     val mesajlar = remember { SnackbarHostState() }
     val view = LocalView.current
+    val density = LocalDensity.current
     val az = LocalAzHareket.current
 
     val tunel by viewModel.tunnelState.collectAsStateWithLifecycle()
     val ayar by viewModel.settings.collectAsStateWithLifecycle()
     val suzgec by viewModel.filterState.collectAsStateWithLifecycle()
-    val guncelleme by viewModel.updateState.collectAsStateWithLifecycle()
-    val kimlik by viewModel.warpIdentity.collectAsStateWithLifecycle()
-    val aglar by viewModel.networkMemory.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { viewModel.snackbarMessages.collect { mesajlar.showSnackbar(it) } }
     LifecycleResumeEffect(Unit) {
@@ -108,14 +109,14 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
         else if (!kapali) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 
-    // Canlı sayılar yalnız ekran açıkken okunur.
+    // Canlı sayılar yalnız ekran açıkken ve ilgili sayfadayken okunur.
     val yasam = LocalLifecycleOwner.current
-    LaunchedEffect(bagli) {
-        if (bagli) {
+    LaunchedEffect(bagli, ekran) {
+        if (bagli && (ekran == Ekran.ANA || ekran == Ekran.REKLAM || ekran == Ekran.BAGLANTI)) {
             yasam.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    viewModel.refreshFilter()
-                    viewModel.sampleLiveStats()
+                    if (ekran == Ekran.ANA || ekran == Ekran.REKLAM) viewModel.refreshFilter()
+                    if (ekran == Ekran.BAGLANTI) viewModel.sampleLiveStats()
                     delay(1000)
                 }
             }
@@ -123,17 +124,33 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
     }
     if (!az) EgimIsigi(kumas)
 
+    val ustEkran = if (ekran == Ekran.UYGULAMALAR) uygulamalarUst else ekran.ust
     val git: (Ekran) -> Unit = { e ->
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (e == Ekran.UYGULAMALAR) {
+            uygulamalarUst = if (ekran == Ekran.REKLAM) Ekran.REKLAM else Ekran.AYARLAR
+        }
         ekran = e
     }
-    BackHandler(ekran != Ekran.ANA) { git(ekran.ust) }
+    BackHandler(ekran != Ekran.ANA) { git(ustEkran) }
+
+    val durumCubuguInsetPx = WindowInsets.statusBars.getTop(density)
+    val kaynakDurumCubuguPx = remember(view) {
+        val id = view.resources.getIdentifier("status_bar_height", "dimen", "android")
+        if (id > 0) view.resources.getDimensionPixelSize(id) else 0
+    }
+    val rootInsets = ViewCompat.getRootWindowInsets(view)
+    val durumCubuguPx = when {
+        durumCubuguInsetPx > 0 -> durumCubuguInsetPx
+        rootInsets != null -> rootInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
+        else -> kaynakDurumCubuguPx
+    }
+    val durumCubugu = with(density) { durumCubuguPx.toDp() }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val durumCubugu = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val ust = 226.dp + durumCubugu
         // Motor eteği 0.14 + 0.95 * cover oranında çizer; sayfa başlığının tam altına getir.
-        val etek = (((ust + 16.dp) / maxHeight) - 0.14f) / 0.95f
+        val etek = if (maxHeight > 0.dp) (((ust + 16.dp) / maxHeight) - 0.14f) / 0.95f else 0f
         LaunchedEffect(ekran, kapali, etek) {
             if (ekran == Ekran.ANA) kumas.hedef(if (kapali) 0f else 1f, 0f, 0f, 0f, 1f, 0f)
             else kumas.hedef(etek, 1f, ekran.x, ekran.y, ekran.zoom, ekran.egim)
@@ -146,7 +163,10 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
                 if (az) {
                     fadeIn(tween(1)) togetherWith fadeOut(tween(1))
                 } else {
-                    val eve = targetState == Ekran.ANA
+                    val eve = targetState == Ekran.ANA ||
+                        ((initialState == Ekran.UYGULAMALAR || initialState == Ekran.GUNLUK) &&
+                            targetState == Ekran.AYARLAR) ||
+                        (initialState == Ekran.UYGULAMALAR && targetState == Ekran.REKLAM)
                     (fadeIn(tween(500, 160)) + slideInVertically(tween(800, easing = Yumusak)) { if (eve) -it / 18 else it / 14 }) togetherWith
                         (fadeOut(tween(240)) + slideOutVertically(tween(400)) { if (eve) it / 18 else -it / 24 })
                 }
@@ -168,7 +188,12 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
                     )
                     Ekran.REKLAM -> ReklamEkrani(viewModel, ayar.filter, suzgec, bagli, ust) { git(Ekran.UYGULAMALAR) }
                     Ekran.BAGLANTI -> BaglantiEkrani(viewModel, tunel, ayar, ust)
-                    Ekran.AYARLAR -> AyarlarEkrani(viewModel, tunel, ayar, suzgec, guncelleme, kimlik, aglar.size, ust, git)
+                    Ekran.AYARLAR -> {
+                        val guncelleme by viewModel.updateState.collectAsStateWithLifecycle()
+                        val kimlik by viewModel.warpIdentity.collectAsStateWithLifecycle()
+                        val aglar by viewModel.networkMemory.collectAsStateWithLifecycle()
+                        AyarlarEkrani(viewModel, tunel, ayar, suzgec, guncelleme, kimlik, aglar.size, ust, git)
+                    }
                     Ekran.UYGULAMALAR -> UygulamalarEkrani(viewModel, Modifier.fillMaxSize().padding(top = ust).ustSolma().imePadding())
                     Ekran.GUNLUK -> GunlukEkrani(viewModel, Modifier.fillMaxSize().padding(top = ust).ustSolma())
                 }
@@ -198,7 +223,7 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
         } else {
             Row(
                 Modifier.padding(start = 10.dp, top = durumCubugu + 2.dp).heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClickLabel = "Geri dön") { git(ekran.ust) }.padding(end = 16.dp),
+                    .clickable(role = Role.Button, onClickLabel = "Geri dön") { git(ustEkran) }.padding(end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Canvas(Modifier.padding(start = 6.dp).size(22.dp)) {
@@ -210,7 +235,7 @@ fun KadifeApp(viewModel: PerdeViewModel, onRequestConnect: () -> Unit) {
                     drawPath(p, KadifeRenk.ink, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
                 }
                 Text(
-                    ekran.ust.baslik,
+                    ustEkran.baslik,
                     style = KadifeYazi.marka.golgeli(),
                     color = KadifeRenk.ink,
                     modifier = Modifier.padding(start = 6.dp),

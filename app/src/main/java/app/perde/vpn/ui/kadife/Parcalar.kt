@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,8 +105,11 @@ private val EasingAcilan = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val EasingIplik = CubicBezierEasing(0.3f, 0.8f, 0.2f, 1f)
 
 private val TrLocale: Locale = Locale.forLanguageTag("tr-TR")
+private val TrSayiFormat = object : ThreadLocal<NumberFormat>() {
+    override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(TrLocale)
+}
 
-private fun formatTr(deger: Int): String = NumberFormat.getIntegerInstance(TrLocale).format(deger)
+private fun formatTr(deger: Int): String = TrSayiFormat.get()!!.format(deger)
 
 /**
  * `tr-TR` binlik ayraçlı, haneleri dikey dönerek değişen sayı göstergesi.
@@ -169,7 +173,8 @@ fun DonenSayi(
                             .padding(horizontal = yatayPay),
                     ) {
                         Column(
-                            modifier = Modifier.graphicsLayer {
+                            // On rakam tek hane yüksekliğine sıkışmasın; yoksa 0 dışındakiler görünmez.
+                            modifier = Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer {
                                 translationY = -anim.value * hucreBoyPx
                             },
                         ) {
@@ -569,6 +574,7 @@ fun DikisKademe(
     ) {
         val genislikPx = with(LocalDensity.current) { maxWidth.toPx() }
         val boncukBoy = 28.dp
+        val etiketBoy = if (n >= 5 && maxWidth < 330.dp) 12.sp else 14.sp
 
         Canvas(
             modifier = Modifier
@@ -666,7 +672,7 @@ fun DikisKademe(
                     Text(
                         text = secenekler[i],
                         style = KadifeYazi.kucuk.copy(
-                            fontSize = 14.sp,
+                            fontSize = etiketBoy,
                             fontWeight = if (seciliMi) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (seciliMi) KadifeRenk.ink else KadifeRenk.dim,
                         ),

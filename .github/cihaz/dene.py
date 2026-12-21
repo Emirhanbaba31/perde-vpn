@@ -42,8 +42,15 @@ def bul(yazi):
     return None
 
 
+# Yavaş emülatörde uiautomator ağacı alınamayabilir; ana ekranın sabit yerleri (genişlik, yükseklik oranı).
+YEDEK = {"veya aşağı çek": (.5, .915), "Bağlantıyı kes": (.3, .915), "Reklamlar": (.13, .815), "Bağlantı": (.47, .815), "Ayarlar": (.84, .815)}
+
+
 def dokun(yazi, bekle=1.8, sart=True):
     k = bul(yazi)
+    if not k and yazi in YEDEK:
+        w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+        k = int(w * YEDEK[yazi][0]), int(h * YEDEK[yazi][1])
     if not k:
         if sart:
             hatalar.append(f"'{yazi}' ekranda yok")
@@ -79,7 +86,7 @@ cek("2-baglaniyor")
 bagli = False
 for _ in range(12):
     time.sleep(3)
-    if bul("Bağlantıyı kes"):
+    if "tun0" in sh("ip addr show tun0") and re.search(r"Received handshake|receiving keepalive", adb("logcat", "-d", "-s", "Tun/perde0"), re.I):
         bagli = True
         break
 denetle("WARP bağlantısı", bagli)
@@ -91,7 +98,7 @@ if bagli:
         time.sleep(3)
     time.sleep(6)
     print(sh(f"run-as {PKT} ls -la files/listeler"))
-    for ad in ("googleads.g.doubleclick.net", "app-measurement.com", "ads.unity3d.com"):
+    for ad in ("googleads.g.doubleclick.net", "app-measurement.com", "unityads.unity3d.com"):
         a = ip(ad)
         denetle(f"engellendi: {ad}", a in ("0.0.0.0", "127.0.0.1", "::"), a)
     for ad in ("example.com", "wikipedia.org"):
@@ -119,9 +126,15 @@ for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı
         sh("input keyevent BACK")
         time.sleep(1.5)
 
-if dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 12):
+if dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 6):
+    tamam = False
+    for _ in range(12):
+        if any(bul(x) for x in ("Her şey güncel", "indiriliyor", "onayını")):
+            tamam = True
+            break
+        time.sleep(4)
     cek("6-guncelle")
-    denetle("güncelleme sonuç verdi", any(bul(x) for x in ("Her şey güncel", "indiriliyor", "onayını")))
+    denetle("güncelleme sonuç verdi", tamam)
 sh("input keyevent BACK")
 time.sleep(1.5)
 sh("cmd statusbar expand-notifications")

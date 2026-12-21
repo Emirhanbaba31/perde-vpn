@@ -1,5 +1,6 @@
 package app.perde.vpn.ui.ekran
 
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
@@ -93,7 +94,7 @@ fun UygulamalarEkrani(
                 guncelAyar.excludedPackages,
                 guncelAyar.includedPackages,
             )
-            if (son != baslangicDurum) {
+            if (son != baslangicDurum && (context as? Activity)?.isChangingConfigurations != true) {
                 viewModel.applyAppSplitChangesIfConnected()
             }
         }
