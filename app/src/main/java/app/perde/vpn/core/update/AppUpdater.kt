@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import app.perde.vpn.BuildConfig
+import app.perde.vpn.core.filter.bostaTutma
 import app.perde.vpn.core.filter.NativeFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -65,7 +66,7 @@ object UpdateLogic {
 
 /** GitHub sürümünden kendini günceller. Android, imzası farklı paketi zaten kurmaz. */
 class AppUpdater(private val context: Context, private val bagliMi: () -> Boolean) {
-    private val client = OkHttpClient.Builder()
+    private val client = OkHttpClient.Builder().connectionPool(bostaTutma())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()

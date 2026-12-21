@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -18,7 +19,8 @@ import kotlin.coroutines.coroutineContext
 class BlocklistStore(
     private val klasor: File,
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(bostaTutma()).build(),
     private val listeler: (Int) -> List<Blocklist> = Blocklists::of,
 ) {
     private fun dosya(l: Blocklist) = File(klasor, "${l.ad}.txt")
@@ -44,7 +46,16 @@ class BlocklistStore(
             listeler(seviye).map { l ->
                 async {
                     try {
-                        Result.success(indir(l))
+                        // Ağ ya da tünel tam o sırada değiştiyse yeni bağlantıyla bir kez daha dene.
+                        Result.success(
+                            try {
+                                indir(l)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: IOException) {
+                                indir(l)
+                            },
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -112,3 +123,6 @@ class BlocklistStore(
         private const val MAX_LISTE_BAYT = 64L * 1024 * 1024
     }
 }
+
+/** VPN açılıp kapanınca eski soketler ölü kalır; boşta bağlantı saklanırsa sonraki istek onda takılır. */
+internal fun bostaTutma() = ConnectionPool(0, 1, TimeUnit.SECONDS)

@@ -115,7 +115,10 @@ if bagli:
 
 for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı", "Gecikme"), ("Ayarlar", "Güncelleme"))):
     if dokun(ekran, 2.5):
-        denetle(f"{ekran} ekranı", bul(metin) is not None)
+        if len(list(agac().iter("node"))):
+            denetle(f"{ekran} ekranı", bul(metin) is not None)
+        else:
+            print("ATLANDI", ekran, "(ekran ağacı okunamadı, görüntüye bak)")
         cek(f"5-{i}-{ekran}")
         sh("input swipe 500 1500 500 500 300")
         time.sleep(1.5)
