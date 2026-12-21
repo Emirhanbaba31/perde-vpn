@@ -75,6 +75,7 @@ def ip(ad):
 print(adb("install", "-r", "-g", sys.argv[1], zaman=180))
 sh(f"appops set {PKT} ACTIVATE_VPN allow")
 sh("settings put global heads_up_notifications_enabled 0")
+sh("settings put global hide_error_dialogs 1")  # emülatörün kendi uygulamaları donunca uyarısı ekranı kapatmasın
 adb("logcat", "-c")
 sh(f"am start -W -n {PKT}/.MainActivity")
 time.sleep(5)
