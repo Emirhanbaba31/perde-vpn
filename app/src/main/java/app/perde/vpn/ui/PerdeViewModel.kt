@@ -12,7 +12,9 @@ import app.perde.vpn.core.tunnel.AppSplitMode
 import app.perde.vpn.core.tunnel.BUILTIN_WARP_ID
 import app.perde.vpn.core.tunnel.CustomProfile
 import app.perde.vpn.core.tunnel.DataSaverPreset
+import app.perde.vpn.core.filter.FilterSettings
 import app.perde.vpn.core.tunnel.DnsPreset
+import app.perde.vpn.core.update.UpdateState
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.FallbackPlanner
 import app.perde.vpn.core.tunnel.ImportResult
@@ -352,6 +354,56 @@ class PerdeViewModel(
                 _snackbarMessages.trySend("WARP+ lisans anahtarı uygulandı.")
             } else {
                 _snackbarMessages.trySend(res.exceptionOrNull()?.message ?: "Lisans uygulanamadı.")
+            }
+        }
+    }
+
+    val filterState = container.filter.durum
+    val updateState = container.updater.durum
+    private var updateJob: kotlinx.coroutines.Job? = null
+
+    fun refreshFilter() = container.filter.yenile()
+    fun onScreenOpened() = container.filter.tazele()
+    fun clearFilterHistory() = container.filter.gecmisiSil()
+
+    fun updateFilter(transform: (FilterSettings) -> FilterSettings) {
+        viewModelScope.launch { container.repository.updateSettings { it.copy(filter = transform(it.filter)) } }
+    }
+
+    /** minutes null ise süresiz izin. */
+    fun allowDomain(domain: String, minutes: Int?) = updateFilter { f ->
+        val now = System.currentTimeMillis() / 1000
+        val live = f.izin.filterValues { it == 0L || it > now }
+        f.copy(izin = live + (domain to (minutes?.let { now + it * 60L } ?: 0L)), engel = f.engel - domain)
+    }
+
+    fun blockDomain(domain: String) = updateFilter { it.copy(izin = it.izin - domain, engel = it.engel + domain) }
+
+    fun forgetDomainRule(domain: String) = updateFilter { it.copy(izin = it.izin - domain, engel = it.engel - domain) }
+
+    fun setAppFiltered(packageName: String, filtered: Boolean) =
+        updateFilter { it.copy(muaf = if (filtered) it.muaf - packageName else it.muaf + packageName) }
+
+    /** Tek dokunuş: engelleme listeleri ve uygulamanın kendisi. */
+    fun updateEverything() {
+        if (updateJob?.isActive == true) return
+        val updater = container.updater
+        updateJob = container.applicationScope.launch {
+            try {
+                updater.yaz(UpdateState.Suruyor("Listeler güncelleniyor"))
+                val lists = runCatching { container.filter.guncelle() }
+                updater.yaz(UpdateState.Suruyor("Yeni sürüm aranıyor"))
+                val release = updater.yeniSurum()
+                if (release != null) {
+                    updater.indirVeKur(release)
+                } else {
+                    updater.yaz(
+                        if (lists.isSuccess) UpdateState.Tamam("Her şey güncel")
+                        else UpdateState.Hata("Uygulama güncel, listeler inemedi"),
+                    )
+                }
+            } catch (e: Exception) {
+                updater.yaz(UpdateState.Hata(e.message ?: "Güncellenemedi"))
             }
         }
     }

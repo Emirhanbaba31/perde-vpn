@@ -4,10 +4,13 @@ import android.content.Context
 import app.perde.vpn.core.crypto.AndroidKeystoreCryptoBox
 import app.perde.vpn.core.data.ConnectionLogStore
 import app.perde.vpn.core.data.PerdeRepository
+import app.perde.vpn.core.filter.FilterController
 import app.perde.vpn.core.network.NetworkFingerprintProvider
 import app.perde.vpn.core.tunnel.AmneziaGoBackendAdapter
 import app.perde.vpn.core.tunnel.TunnelManager
+import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
+import app.perde.vpn.core.update.AppUpdater
 import app.perde.vpn.core.warp.WarpApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,4 +43,16 @@ class AppContainer(
         scope = applicationScope,
         selfPackageName = appContext.packageName,
     )
+
+    private fun bagliMi() = tunnelManager.state.value.status is TunnelStatus.Connected
+
+    val filter = FilterController(
+        context = appContext,
+        store = repository,
+        log = logStore,
+        scope = applicationScope,
+        bagliMi = ::bagliMi,
+        yenidenBaglan = { tunnelManager.connect() },
+    )
+    val updater = AppUpdater(appContext, ::bagliMi)
 }

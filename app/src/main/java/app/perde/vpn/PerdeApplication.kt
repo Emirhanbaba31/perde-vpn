@@ -3,7 +3,11 @@ package app.perde.vpn
 import android.app.Application
 import app.perde.vpn.service.NotificationHelper
 import app.perde.vpn.service.PcBundleShareHelper
+import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.service.PerdeTileService
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class PerdeApplication : Application() {
 
@@ -21,5 +25,11 @@ class PerdeApplication : Application() {
                 PerdeTileService.requestListeningUpdate(this)
             },
         )
+        container.filter.basla()
+        container.applicationScope.launch {
+            container.tunnelManager.state.map { it.status::class }.distinctUntilChanged().collect {
+                if (it == TunnelStatus.Connected::class) container.filter.tazele() else container.filter.kaydet()
+            }
+        }
     }
 }

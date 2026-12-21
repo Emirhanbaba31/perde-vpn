@@ -1,5 +1,6 @@
 package app.perde.vpn.core.tunnel
 
+import app.perde.vpn.core.filter.FilterSettings
 import kotlinx.serialization.Serializable
 
 const val BUILTIN_WARP_ID = "__builtin_warp__"
@@ -180,6 +181,7 @@ data class AppSettings(
     val appSplitMode: AppSplitMode = AppSplitMode.EXCLUDE,
     val excludedPackages: Set<String> = emptySet(),
     val includedPackages: Set<String> = emptySet(),
+    val filter: FilterSettings = FilterSettings(),
 ) {
     fun resolveDnsServers(): List<String> {
         if (dnsPreset != DnsPreset.CUSTOM) return dnsPreset.servers
@@ -198,16 +200,18 @@ data class AppSettings(
      */
     fun effectiveTuning(): EffectiveTuning {
         val dataSaverActive = dataSaverPreset != DataSaverPreset.OFF
-        val dnsByDataSaver = dataSaverPreset.blockAdsViaDns &&
+        // Cihazdaki süzgeç çalışıyorsa reklam için dış DNS'e gerek yok; listeler hazır değilse AdGuard yedektir.
+        val adGuardNeeded = if (filter.acik) filter.yedekDns else dataSaverPreset.blockAdsViaDns
+        val dnsByDataSaver = adGuardNeeded &&
             dnsPreset != DnsPreset.CUSTOM &&
             dnsPreset != DnsPreset.ADGUARD
-        val dnsBySpeedBoost = !dataSaverPreset.blockAdsViaDns &&
+        val dnsBySpeedBoost = !adGuardNeeded &&
             speedBoostPreset.preferFastDns &&
             dnsPreset != DnsPreset.CUSTOM &&
             dnsPreset != DnsPreset.CLOUDFLARE_FAST
 
         val dnsServers = when {
-            dataSaverPreset.blockAdsViaDns && dnsPreset != DnsPreset.CUSTOM -> DnsPreset.ADGUARD.servers
+            adGuardNeeded && dnsPreset != DnsPreset.CUSTOM -> DnsPreset.ADGUARD.servers
             speedBoostPreset.preferFastDns && dnsPreset != DnsPreset.CUSTOM -> DnsPreset.CLOUDFLARE_FAST.servers
             else -> resolveDnsServers()
         }
