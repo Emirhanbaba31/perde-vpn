@@ -36,6 +36,14 @@ object NativeFilter {
     @JvmStatic external fun kaydet(temizle: Boolean)
     @JvmStatic external fun durum(sonra: Long): String?
     @JvmStatic external fun dene(ad: String): Int
+    @JvmStatic external fun yol(istek: String): Int
+
+    /** Çalışan tünelin sunucusunu, VPN arayüzüne dokunmadan değiştirir. Eski çekirdekte false. */
+    fun yolDegistir(istek: String): Boolean = hazir && try {
+        yol(istek) == 0
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
 
     /** Çekirdek, engellenen isteğin hangi uygulamadan geldiğini buradan sorar. */
     @Keep

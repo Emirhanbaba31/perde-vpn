@@ -125,6 +125,22 @@ func suzgecKaydet(temizle int32) {
 	}
 }
 
+// suzgecYol, UAPI isteğini çalışan tünele uygular: sunucu ve gizleme, arayüz kapanmadan değişir.
+//
+//export suzgecYol
+func suzgecYol(istek string) int32 {
+	metin, uygulandi := strings.Clone(istek), int32(-1)
+	for _, t := range tunnelHandles {
+		if err := t.device.IpcSet(metin); err != nil {
+			shared.LogError("Suzgec", "Yol degismedi: %v", err)
+			return -1
+		}
+		t.device.DisableSomeRoamingForBrokenMobileSemantics()
+		uygulandi = 0
+	}
+	return uygulandi
+}
+
 //export suzgecDene
 func suzgecDene(ad string) int32 {
 	tur, izinli := suz.Bak(suzgec.Duzelt(ad))

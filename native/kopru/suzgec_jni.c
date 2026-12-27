@@ -11,6 +11,7 @@ extern void suzgecDosya(struct go_string s);
 extern char *suzgecDurum(long long sonra);
 extern void suzgecKaydet(int temizle);
 extern int suzgecDene(struct go_string s);
+extern int suzgecYol(struct go_string s);
 
 #define AD(x) Java_app_perde_vpn_core_filter_NativeFilter_##x
 #define METIN(e, j) \
@@ -111,6 +112,16 @@ JNIEXPORT jint JNICALL AD(dene)(JNIEnv *env, jclass c, jstring s)
 	const char *m = (*env)->GetStringUTFChars(env, s, 0);
 	if (!m) return 0;
 	jint n = suzgecDene((struct go_string){ m, (*env)->GetStringUTFLength(env, s) });
+	(*env)->ReleaseStringUTFChars(env, s, m);
+	return n;
+}
+
+JNIEXPORT jint JNICALL AD(yol)(JNIEnv *env, jclass c, jstring s)
+{
+	if (!s) return -1;
+	const char *m = (*env)->GetStringUTFChars(env, s, 0);
+	if (!m) return -1;
+	jint n = suzgecYol((struct go_string){ m, (*env)->GetStringUTFLength(env, s) });
 	(*env)->ReleaseStringUTFChars(env, s, m);
 	return n;
 }
