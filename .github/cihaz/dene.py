@@ -169,6 +169,11 @@ print(adb("install", "-r", "-g", sys.argv[1], zaman=180))
 sh(f"appops set {PKT} ACTIVATE_VPN allow")
 sh("settings put global heads_up_notifications_enabled 0")
 sh("settings put global hide_error_dialogs 1")  # emülatörün kendi uygulamaları donunca uyarısı ekranı kapatmasın
+if EKRAN:
+    # 2.1'in yazdığı biçimde (uygulama sayaçsız) dolu bir hafta: hem geçiş hem görünüm sınanır.
+    gun = int(sh("date +%s").strip()) // 86400
+    kayit = f'{{"gun":{gun},"engel":120,"toplam":300,"adlar":{{"ornek-reklam.com":80,"ornek-izleyici.net":40}},"onceki":[412,365,501,0,388]}}'
+    subprocess.run(["adb", "shell", "run-as", PKT, "sh", "-c", "'mkdir -p files && cat > files/suzgec-sayac.json'"], input=kayit.encode(), timeout=30)
 adb("logcat", "-c")
 sh(f"am start -W -n {PKT}/.MainActivity")
 time.sleep(5)
@@ -260,6 +265,9 @@ if bagli:
         sh(f"ping -c1 -W1 ad{i}.doubleclick.net")
         time.sleep(0.4)
     cek("4-carpma")
+    if EKRAN:
+        for i in range(4):
+            sh(f"run-as {PKT} ping -c1 -W1 k{i}.doubleclick.net")
 
 EKRANLAR = (("Reklamlar", "Süzme gücü"), ("Bağlantı", "iyileştir"), ("Ayarlar", "Güncelleme"))
 for i, (ekran, metin) in enumerate(EKRANLAR if EKRAN else ()):
@@ -267,9 +275,23 @@ for i, (ekran, metin) in enumerate(EKRANLAR if EKRAN else ()):
         dinlen()
         yazi_var(f"{ekran} ekranı", metin)
         cek(f"5-{i}-{ekran}")
+        if ekran == "Reklamlar":
+            yazi_var("son 7 gün", "Son 7 gün")
+            denetle("eski gün seçildi", dokun(", 501 durduruldu", 2) and bul("501 ") is not None and bul("günü durduruldu") is not None)
+            cek("5-0-Reklamlar-gun")
         sh("input swipe 500 1500 500 500 300")
         time.sleep(1.5)
         cek(f"5-{i}-{ekran}-b")
+        if ekran == "Reklamlar" and bagli:
+            for _ in range(3):
+                a = agac()
+                if a is not None and bul("Son istekler", a):
+                    break
+                sh("input swipe 500 1400 500 900 400")
+                time.sleep(1)
+            for yazi in ("En çok deneyen uygulamalar", "Kadife", "Sistem"):
+                yazi_var(f"uygulama listesi: {yazi}", yazi)
+            cek("5-0-Reklamlar-uygulamalar")
         sh("input swipe 500 1500 500 500 300")
         time.sleep(1.5)
         cek(f"5-{i}-{ekran}-c")

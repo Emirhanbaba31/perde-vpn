@@ -23,7 +23,7 @@ func (s *Suzgec) gunuCevir(t time.Time) {
 		}
 		s.gun.Onceki = o[:min(len(o), 7)]
 	}
-	s.gun = gunluk{Gun: g, Adlar: map[string]int{}, Onceki: s.gun.Onceki}
+	s.gun = gunluk{Gun: g, Adlar: map[string]int{}, Uyg: map[int32]int{}, Onceki: s.gun.Onceki}
 }
 
 // yaz, bir sorguyu kaydeder. Aynı adın A/AAAA/HTTPS sorguları tek istek sayılır.
@@ -35,8 +35,11 @@ func (s *Suzgec) yaz(ad string, tur Tur, uid int32, _ uint16) {
 	for i := len(s.olay) - 1; i >= 0 && i >= len(s.olay)-12; i-- {
 		o := &s.olay[i]
 		if o.Ad == ad && o.Tur == tur && ms >= o.Zaman && ms-o.Zaman < 2000 {
-			if o.Uid < 0 {
+			if o.Uid < 0 && uid >= 0 {
 				o.Uid = uid
+				if tur != TurYok {
+					s.uygSay(uid)
+				}
 			}
 			s.mu.Unlock()
 			return
@@ -50,7 +53,7 @@ func (s *Suzgec) yaz(ad string, tur Tur, uid int32, _ uint16) {
 }
 
 // yazCevap, izinli yazılmış bir isteği CNAME yüzünden engelliye çevirir.
-func (s *Suzgec) yazCevap(ad string, tur Tur, _ uint16) {
+func (s *Suzgec) yazCevap(ad string, tur Tur, uid int32) {
 	t := s.Simdi()
 	s.mu.Lock()
 	s.gunuCevir(t)
@@ -60,11 +63,14 @@ func (s *Suzgec) yazCevap(ad string, tur Tur, _ uint16) {
 				s.mu.Unlock()
 				return
 			}
+			if s.olay[i].Uid >= 0 {
+				uid = s.olay[i].Uid
+			}
 			s.olay = slices.Delete(s.olay, i, i+1)
 			break
 		}
 	}
-	s.ekle(ad, tur, -1, t.UnixMilli())
+	s.ekle(ad, tur, uid, t.UnixMilli())
 	if s.gun.Engel > s.gun.Toplam {
 		s.gun.Toplam = s.gun.Engel
 	}
@@ -86,6 +92,25 @@ func (s *Suzgec) ekle(ad string, tur Tur, uid int32, ms int64) {
 	if _, var_ := s.gun.Adlar[ad]; var_ || len(s.gun.Adlar) < enCokBoyu {
 		s.gun.Adlar[ad]++
 	}
+	s.uygSay(uid)
+}
+
+// uygSay, engellenen isteği uygulamasına yazar; sistem hizmetleri tek satırda toplanır. mu tutulurken çağrılır.
+func (s *Suzgec) uygSay(uid int32) {
+	if uid < 0 {
+		return
+	}
+	if uid < ilkUygUid {
+		uid = sistemUid
+	}
+	if _, var_ := s.gun.Uyg[uid]; var_ || len(s.gun.Uyg) < uygBoyu {
+		s.gun.Uyg[uid]++
+	}
+}
+
+type uygSayi struct {
+	Uid  int32 `json:"u"`
+	Sayi int   `json:"n"`
 }
 
 type adSayi struct {
@@ -103,6 +128,11 @@ func (s *Suzgec) Durum(sonra uint64) string {
 		enCok = append(enCok, adSayi{a, n})
 	}
 	slices.SortFunc(enCok, func(a, b adSayi) int { return cmp.Or(b.Sayi-a.Sayi, cmp.Compare(a.Ad, b.Ad)) })
+	uyg := make([]uygSayi, 0, len(s.gun.Uyg))
+	for u, n := range s.gun.Uyg {
+		uyg = append(uyg, uygSayi{u, n})
+	}
+	slices.SortFunc(uyg, func(a, b uygSayi) int { return cmp.Or(b.Sayi-a.Sayi, cmp.Compare(a.Uid, b.Uid)) })
 	i := len(s.olay)
 	for i > 0 && s.olay[i-1].Sira > sonra {
 		i--
@@ -113,7 +143,8 @@ func (s *Suzgec) Durum(sonra uint64) string {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"sira": s.sira, "engel": s.gun.Engel, "toplam": s.gun.Toplam, "adet": adet,
-		"onceki": append([]int{}, s.gun.Onceki...), "enCok": enCok[:min(len(enCok), 5)], "olay": append([]Olay{}, s.olay[i:]...),
+		"onceki": append([]int{}, s.gun.Onceki...), "enCok": enCok[:min(len(enCok), 5)],
+		"uyg": uyg[:min(len(uyg), 5)], "olay": append([]Olay{}, s.olay[i:]...),
 	})
 	return string(b)
 }
@@ -132,6 +163,9 @@ func (s *Suzgec) DosyaAc(yol string) {
 	}
 	var g gunluk
 	if json.Unmarshal(b, &g) == nil && g.Adlar != nil && s.gun.Toplam == 0 {
+		if g.Uyg == nil {
+			g.Uyg = map[int32]int{}
+		}
 		s.gun = g
 	}
 }
@@ -178,11 +212,12 @@ func (s *Suzgec) Kaydet() {
 	s.dosyayaYaz(yol, veri, ks)
 }
 
-// Temizle, bugünün kaydını ve olay listesini siler.
+// Temizle, bugünün kaydını ve olay listesini siler; önceki günlerin sayıları kalır.
 func (s *Suzgec) Temizle() {
 	s.mu.Lock()
+	s.gunuCevir(s.Simdi())
 	s.olay = nil
-	s.gun = gunluk{Gun: s.gunNo(s.Simdi()), Adlar: map[string]int{}}
+	s.gun = gunluk{Gun: s.gun.Gun, Adlar: map[string]int{}, Uyg: map[int32]int{}, Onceki: s.gun.Onceki}
 	yol, veri, ks := s.kayitAnlik(s.Simdi())
 	s.mu.Unlock()
 	s.dosyayaYaz(yol, veri, ks)

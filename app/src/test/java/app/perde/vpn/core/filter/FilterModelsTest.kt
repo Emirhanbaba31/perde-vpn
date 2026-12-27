@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 
 class FilterModelsTest {
 
@@ -100,6 +101,29 @@ class FilterModelsTest {
             ),
         )
         assertEquals(listOf(12L, 11L, 9L), withoutDupAllowed.map { it.sira })
+    }
+
+    @Test
+    fun sonYediGunPutsTodayLastAndMarksMissingDays() {
+        val gunler = FilterSnapshot(engel = 5, onceki = listOf(40, 0, 20)).sonYediGun(DayOfWeek.MONDAY)
+        assertEquals(listOf(null, null, null, 20, 0, 40, 5), gunler.map { it.sayi })
+        assertEquals(DayOfWeek.TUESDAY, gunler.first().gun)
+        assertEquals(DayOfWeek.SUNDAY, gunler[5].gun)
+        assertEquals(DayOfWeek.MONDAY, gunler.last().gun)
+    }
+
+    @Test
+    fun sonYediGunIgnoresTheEighthDay() {
+        val gunler = FilterSnapshot(engel = 1, onceki = listOf(2, 3, 4, 5, 6, 7, 8)).sonYediGun(DayOfWeek.FRIDAY)
+        assertEquals(listOf(7, 6, 5, 4, 3, 2, 1), gunler.map { it.sayi })
+    }
+
+    @Test
+    fun snapshotReadsAppCountsAndOlderCoreOutput() {
+        val json = Json { ignoreUnknownKeys = true }
+        val yeni = json.decodeFromString<FilterSnapshot>("""{"sira":3,"engel":2,"uyg":[{"u":10200,"n":2}]}""")
+        assertEquals(listOf(AppCount(10200, 2)), yeni.uyg)
+        assertEquals(emptyList<AppCount>(), json.decodeFromString<FilterSnapshot>("""{"sira":3,"engel":2}""").uyg)
     }
 
     @Test

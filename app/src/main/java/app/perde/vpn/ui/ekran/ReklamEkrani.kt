@@ -1,6 +1,5 @@
 package app.perde.vpn.ui.ekran
 
-import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
@@ -61,7 +60,6 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 private val TR: Locale = Locale.forLanguageTag("tr-TR")
 private val saatFormat = object : ThreadLocal<SimpleDateFormat>() {
@@ -71,7 +69,7 @@ private val sayiFormat = object : ThreadLocal<NumberFormat>() {
     override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(TR)
 }
 private fun saatYaz(ms: Long): String = saatFormat.get()!!.format(Date(ms))
-private fun sayiYaz(n: Int): String = sayiFormat.get()!!.format(n)
+internal fun sayiYaz(n: Int): String = sayiFormat.get()!!.format(n)
 
 private val SeviyeNotlari = listOf(
     "Bilinen reklam ağları. Uygulamaları bozma olasılığı en düşük.",
@@ -161,9 +159,12 @@ fun ReklamEkrani(
                 Aciklama(SeviyeNotlari[seviye], Modifier.padding(top = 12.dp))
             }
         }
+        if (durum.destek) {
+            item(key = "hafta") { Giris(2, atla = girisGecti) { HaftaOzeti(durum.ozet) } }
+        }
         if (durum.ozet.enCok.isNotEmpty()) {
             item(key = "encok") {
-                Giris(2, atla = girisGecti) {
+                Giris(3, atla = girisGecti) {
                     BolumBasligi("En çok durdurulan")
                     val enBuyuk = durum.ozet.enCok.first().sayi.toFloat()
                     durum.ozet.enCok.forEachIndexed { i, t ->
@@ -181,8 +182,11 @@ fun ReklamEkrani(
                 }
             }
         }
+        if (uygulamaSayisiVar(durum.ozet)) {
+            item(key = "encok_uygulama") { Giris(4, atla = girisGecti) { UygulamaOzeti(durum.ozet.uyg) } }
+        }
         item(key = "istek_baslik") {
-            Giris(3, atla = girisGecti) {
+            Giris(5, atla = girisGecti) {
                 BolumBasligi("Son istekler")
                 DikisKademe(listOf("Hepsi", "Durdurulan", "İzinli"), suz, { suz = it }, Modifier.fillMaxWidth())
                 if (liste.isEmpty()) {
@@ -206,7 +210,7 @@ fun ReklamEkrani(
             }
         }
         item(key = "uygulamalar") {
-            Giris(4, atla = girisGecti) {
+            Giris(6, atla = girisGecti) {
                 BolumBasligi("Uygulamalar")
                 Satir(
                     "Uygulama başına süzme",
@@ -243,11 +247,8 @@ private fun IstekSatiri(
     onBitti: () -> Unit,
 ) {
     val context = LocalContext.current
-    val onbellek = remember(o.uid) { adlar[o.uid] }
-    val uygulama by produceState<String?>(onbellek?.ifEmpty { null }, o.uid) {
-        if (onbellek == null) {
-            value = withContext(Dispatchers.IO) { uygulamaAdi(context, o.uid) }
-        }
+    val uygulama by produceState<String?>(null, o.uid) {
+        if (o.uid >= 0) value = withContext(Dispatchers.IO) { uygulamaBilgisi(context, o.uid).ad }
     }
     val izin = ayar.izin[o.ad]?.takeIf { it == 0L || it > simdi }
     val engelli = izin == null && (o.ad in ayar.engel || o.tur > 0)
@@ -287,17 +288,4 @@ private fun IstekSatiri(
             }
         }
     }
-}
-
-private val adlar = ConcurrentHashMap<Int, String>()
-
-private fun uygulamaAdi(c: Context, uid: Int): String? {
-    if (uid < 0) return null
-    if (uid < 10000) return "Sistem"
-    return adlar.getOrPut(uid) {
-        val pm = c.packageManager
-        pm.getPackagesForUid(uid)?.firstOrNull()?.let { p ->
-            runCatching { pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() }.getOrNull()
-        }.orEmpty()
-    }.ifEmpty { null }
 }

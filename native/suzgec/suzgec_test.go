@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -280,6 +281,106 @@ func TestSayacVeGun(t *testing.T) {
 	}
 	if n := len(oku(0).Olay); n != olayBoyu {
 		t.Fatal("olay tamponu", n)
+	}
+}
+
+type uygDurum struct {
+	Engel  int
+	Onceki []int
+	Uyg    []uygSayi
+	Olay   []Olay
+}
+
+func durumOku(t *testing.T, s *Suzgec) (d uygDurum) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(s.Durum(0)), &d); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
+func TestUygulamaSayaci(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "reklam.com\nizleyici.net"})
+	uid := int32(10200)
+	s.UidBul = func(_ uint8, kay, _ netip.AddrPort) int32 {
+		if kay.Addr() != tel {
+			t.Errorf("uid yerel uçtan sorulmadı: %v", kay)
+		}
+		return uid
+	}
+	sor := func(ad string) { s.Giden(udpKur(0, tel, dns4, 1, 53, sorgu(1, ad, 1)), 0) }
+	sor("a.reklam.com")
+	sor("b.reklam.com")
+	sor("temiz.com") // izinli istek sayılmaz
+	uid = 1000
+	sor("c.reklam.com")
+	uid = 2000
+	sor("d.reklam.com") // sistem hizmetleri birleşir
+	sor("e.reklam.com")
+	uid = -1
+	sor("f.reklam.com") // sahibi bilinmeyen istek uygulamalara yazılmaz
+	d := durumOku(t, s)
+	if want := []uygSayi{{sistemUid, 3}, {10200, 2}}; d.Engel != 6 || !slices.Equal(d.Uyg, want) {
+		t.Fatalf("%+v", d)
+	}
+	// Uid ikinci sorguda (A'dan sonra AAAA) öğrenilirse istek bir kez sayılır.
+	uid = 10300
+	s.Giden(udpKur(0, tel, dns4, 1, 53, sorgu(1, "f.reklam.com", 28)), 0)
+	s.Giden(udpKur(0, tel, dns4, 1, 53, sorgu(1, "f.reklam.com", 65)), 0)
+	if d = durumOku(t, s); d.Engel != 6 || len(d.Uyg) != 3 || d.Uyg[2] != (uygSayi{10300, 1}) {
+		t.Fatalf("geç uid: %+v", d)
+	}
+}
+
+func TestCnameUygulamasiniKorur(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "izleyici.net"})
+	s.UidBul = func(_ uint8, kay, hed netip.AddrPort) int32 {
+		if kay == netip.AddrPortFrom(tel, 4000) && hed == netip.AddrPortFrom(dns4, 53) {
+			return 10400
+		}
+		return -1
+	}
+	s.Giden(udpKur(0, tel, dns4, 4000, 53, sorgu(7, "a.com", 1)), 0)
+	if s.Gelen(udpKur(0, dns4, tel, 53, 4000, cnameliCevap(7, "a.com", "x.izleyici.net")), 0) == nil {
+		t.Fatal("CNAME engellenmedi")
+	}
+	d := durumOku(t, s)
+	if len(d.Olay) != 1 || d.Olay[0].Uid != 10400 || len(d.Uyg) != 1 || d.Uyg[0] != (uygSayi{10400, 1}) {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestTemizleYalnizBugunuSiler(t *testing.T) {
+	s := kur(t, map[Tur]string{TurReklam: "reklam.com"})
+	simdi := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	s.Simdi = func() time.Time { return simdi }
+	s.UidBul = func(uint8, netip.AddrPort, netip.AddrPort) int32 { return 10200 }
+	y := filepath.Join(t.TempDir(), "sayac")
+	// 2.1'in yazdığı dosya: "uyg" alanı yok.
+	os.WriteFile(y, []byte(fmt.Sprintf(`{"gun":%d,"engel":4,"toplam":9,"adlar":{"x.com":4},"onceki":[30,20]}`, simdi.Unix()/86400)), 0o600)
+	s.DosyaAc(y)
+	s.Giden(udpKur(0, tel, dns4, 1, 53, sorgu(1, "reklam.com", 1)), 0)
+	if d := durumOku(t, s); d.Engel != 5 || !slices.Equal(d.Onceki, []int{30, 20}) || len(d.Uyg) != 1 {
+		t.Fatalf("eski dosya: %+v", d)
+	}
+	s.Temizle()
+	if d := durumOku(t, s); d.Engel != 0 || len(d.Uyg) != 0 || len(d.Olay) != 0 || !slices.Equal(d.Onceki, []int{30, 20}) {
+		t.Fatalf("temizle: %+v", d)
+	}
+	simdi = simdi.Add(24 * time.Hour)
+	if d := durumOku(t, s); !slices.Equal(d.Onceki, []int{0, 30, 20}) {
+		t.Fatalf("ertesi gün: %+v", d)
+	}
+}
+
+func TestUygulamaSayaciSinirli(t *testing.T) {
+	s := kur(t, nil)
+	for i := range int32(uygBoyu + 50) {
+		s.uygSay(ilkUygUid + i)
+	}
+	s.uygSay(ilkUygUid)
+	if len(s.gun.Uyg) != uygBoyu || s.gun.Uyg[ilkUygUid] != 2 {
+		t.Fatal(len(s.gun.Uyg), s.gun.Uyg[ilkUygUid])
 	}
 }
 

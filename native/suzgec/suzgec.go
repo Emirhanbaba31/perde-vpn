@@ -13,6 +13,9 @@ import (
 const (
 	olayBoyu  = 300
 	enCokBoyu = 3000
+	uygBoyu   = 500
+	sistemUid = 1000
+	ilkUygUid = 10000 // Android'de uygulama uid'leri buradan başlar
 	kayitArasi = 2 * time.Minute
 )
 
@@ -31,6 +34,7 @@ type gunluk struct {
 	Toplam  int            `json:"toplam"`
 	Adlar   map[string]int `json:"adlar"`
 	Onceki  []int          `json:"onceki"` // son 7 gün, yeniden eskiye
+	Uyg     map[int32]int  `json:"uyg"`    // uid -> bugünkü engelleme; 2.1 ve öncesinin dosyasında yok
 }
 
 type kural struct {
@@ -73,7 +77,7 @@ type muafAnahtar struct {
 func Yeni() *Suzgec {
 	s := &Suzgec{Simdi: time.Now, muaf: map[muafAnahtar]int64{}}
 	s.KendiUid.Store(-1)
-	s.gun.Adlar = map[string]int{}
+	s.gun.Adlar, s.gun.Uyg = map[string]int{}, map[int32]int{}
 	s.listeler.Store(&[]*Liste{})
 	s.kural.Store(&kurallar{ad: map[string]kural{}, uid: map[int32]bool{}})
 	return s
@@ -272,7 +276,12 @@ func (s *Suzgec) Gelen(b []byte, bas int) []byte {
 	if tur == TurYok {
 		return nil
 	}
-	s.yazCevap(q.ad, tur, q.tip)
+	// Gelen pakette yönler ters: soruyu soran soket hedef taraftadır.
+	u := int32(-1)
+	if s.UidBul != nil {
+		u = s.UidBul(p.proto, netip.AddrPortFrom(p.hed, p.hedP), netip.AddrPortFrom(p.kay, p.kayP))
+	}
+	s.yazCevap(q.ad, tur, u)
 	return udpKur(bas, p.kay, p.hed, p.kayP, p.hedP, engelCevabi(p.yuk, q))
 }
 

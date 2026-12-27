@@ -2,6 +2,7 @@ package app.perde.vpn.core.filter
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
 
 @Serializable
 data class FilterSettings(
@@ -29,6 +30,10 @@ data class FilterEvent(
 @Serializable
 data class TopDomain(@SerialName("d") val ad: String, @SerialName("n") val sayi: Int)
 
+/** Bugün en çok engellenen uygulamalar; 1000 bütün sistem hizmetleridir. */
+@Serializable
+data class AppCount(@SerialName("u") val uid: Int, @SerialName("n") val sayi: Int)
+
 @Serializable
 data class FilterSnapshot(
     val sira: Long = 0,
@@ -37,8 +42,18 @@ data class FilterSnapshot(
     val adet: Int = 0,
     val onceki: List<Int> = emptyList(),
     val enCok: List<TopDomain> = emptyList(),
+    val uyg: List<AppCount> = emptyList(),
     val olay: List<FilterEvent> = emptyList(),
 )
+
+/** [sayi] null ise o gün için kayıt yok (uygulama daha kurulu değildi). */
+data class GunSayisi(val gun: DayOfWeek, val sayi: Int?)
+
+/** Bugün sonda olmak üzere son yedi gün. */
+fun FilterSnapshot.sonYediGun(bugun: DayOfWeek): List<GunSayisi> =
+    (6 downTo 0).map { geri ->
+        GunSayisi(bugun.minus(geri.toLong()), if (geri == 0) engel else onceki.getOrNull(geri - 1))
+    }
 
 data class FilterUiState(
     val destek: Boolean = false,
