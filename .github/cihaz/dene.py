@@ -244,9 +244,11 @@ if bagli and ISLEM:
     c = iz()
     denetle("sızıntı ölçeri VPN'i görüyor", re.search(r"warp=(on|plus)", c) is not None, c)
 if bagli:
-    # Listeler tünelden iner.
-    for _ in range(12):
-        if "adres yüklendi" in sh(f"run-as {PKT} ls files/listeler") or "doh.txt" in sh(f"run-as {PKT} ls files/listeler"):
+    # Listeler tünelden iner. Hepsi inince DNS AdGuard'dan Cloudflare'e döner ve arayüz bir kez yenilenir;
+    # rota değişimi ölçümü buna karışmasın diye dördü de beklenir.
+    for _ in range(50):
+        dosyalar = sh(f"run-as {PKT} ls files/listeler")
+        if all(f"{x}.txt" in dosyalar for x in ("pro", "turk-adlist", "tif.mini", "doh")):
             break
         time.sleep(3)
     time.sleep(6)
