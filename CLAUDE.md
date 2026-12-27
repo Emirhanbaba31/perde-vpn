@@ -3,7 +3,7 @@
 **Kadife** (formerly **Perde**, `app.perde.vpn`) is a serverless, privacy-first Android VPN app with on-device DNS ad/tracker filtering, built with Kotlin + Jetpack Compose + Material 3 (**Kadife** AGSL curtain UI, Bodoni Moda + Albert Sans variable fonts), powered by auto-registered Cloudflare WARP over a patched AmneziaWG core (`com.zaneschepke:amneziawg-android:2.3.7`).
 
 ## Naming & Compatibility
-- User-facing app name is **Kadife** (`v2.0.0`, `versionCode = 7`, `targetSdk = 36`, `minSdk = 26`).
+- User-facing app name is **Kadife** (`v2.1.0`, `versionCode = 8`, `targetSdk = 36`, `minSdk = 26`).
 - `applicationId` / `namespace` (`app.perde.vpn`), DataStore name (`perde_prefs_v1`), and core class names (`PerdeApplication`, `PerdeViewModel`, `PerdeRepository`, `PerdeConfigCodec`, `PerdeTileService`) intentionally stay unchanged to preserve in-place upgrades, existing encrypted DataStore data, and native JNI/socket bindings.
 
 ## Authoritative Pointers
@@ -13,7 +13,7 @@
   - **CI Workflows:**
     - `.github/workflows/native.yml` (**Tunnel core**) — runs `native/derle.sh` for `test` (vet, `-race`, bench, 20s fuzz) and ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`; uploads `jni-<abi>` artifacts (`*.so`). Callable via `workflow_call`.
     - `.github/workflows/android-ci.yml` (**Android CI**) — calls `native.yml`, downloads `jni-*` into `app/src/main/jniLibs`, then runs `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
-    - `.github/workflows/cihaz.yml` (**Device test**) — calls `native.yml`, merges `jni-*` into `app/src/main/jniLibs`, builds debug APK, runs `.github/cihaz/dene.py` on API `34` and `30` `x86_64` `google_apis` emulators (`pixel_6`, KVM). Verifies WARP connect, blocklist downloads, blocked domains resolving to `0.0.0.0`/`127.0.0.1`/`::`, DoT port 853 block, UI screens, update check, disconnect, and zero crashes/`RuntimeShader`/`SkSL` errors; uploads `goruntuler-<api>`.
+    - `.github/workflows/cihaz.yml` (**Device test**) — calls `native.yml`, merges `jni-*` into `app/src/main/jniLibs`, builds debug APK, runs `.github/cihaz/dene.py` on API `34` and `30` `x86_64` `google_apis` emulators (`pixel_6`, KVM). Verifies WARP connect, blocklist downloads, blocked domains resolving to `0.0.0.0`/`127.0.0.1`/`::`, DoT port 853 block, UI screens, at most 5 frames in 10 idle seconds, the connection optimizer, update check, disconnect, and zero crashes/`RuntimeShader`/`SkSL` errors; uploads `goruntuler-<api>` (full size + `logcat.txt.gz`) and `kucuk-<api>` (half-size JPEG). "EKRAN OKUNAMADI" means uiautomator could not read the tree on the software GPU, not that text is missing.
 
 ## On-Device DNS Filter Architecture
 - **Build & hook (`native/derle.sh`):** Clones `zaneschepke/amneziawg-android` `v2.3.7` (Go `1.24.4`, SHA-256 verified), copies `native/suzgec/*.go` and `native/kopru/*`, and patches `vpn/vpn.go` with a single-line wrapper: `device.NewDevice(suzCihaz{tunnel},`. Sets `-X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/app.perde.vpn/cache/amneziawg`.
@@ -35,6 +35,7 @@
 - `ekran/` — screens & sheets:
   - `AnaEkran.kt` — home curtain screen, blocked-domain impact tags, pull/tap ribbon.
   - `ReklamEkrani.kt` — ad filter toggle, weave strength picker, top blocked domains, recent events with allow/block actions, Private DNS warning.
+  - `IyilestirmeBolumu.kt` — top of the connection screen: one-tap "Wi-Fi'yi iyileştir" (measure, route, verify, undo, advice).
   - `BaglantiEkrani.kt` — live RTT/jitter chart, route race (`findLowestPingRoute`), exit IP/PoP/WARP trace, DPI & speed presets, `ProfilBolumu`.
   - `AyarlarEkrani.kt` — one-tap updater, Wi-Fi-only list refresh, DNS, LAN bypass, Always-On/Lockdown link, Data Saver, WARP+ key, identity refresh, network memory, log entry.
   - `UygulamalarEkrani.kt` — per-app tunnel split (`EXCLUDE`/`INCLUDE`) and filter exemption (`muaf`).
@@ -44,9 +45,17 @@
   - `Ortak.kt` — `Ekran` enum (with cloth camera pose), shared rows, `SayfaGovdesi`, `SayfaBasligi`, `Giris`.
 - `kadife/` — custom design system & rendering:
   - `KadifeTheme.kt` — `KadifeRenk`, `KadifeYazi` (Bodoni Moda + Albert Sans variable fonts), `LocalAzHareket`.
-  - `Kumas.kt` & `KumasShader.kt` — spring physics, hit ring buffer (`MAX_HITS = 10`), API 33+ `RuntimeShader` (`KUMAS_AGSL`, capped at 1.5 px/dp, 20 fps settled) and API 26–32 Canvas fallback.
+  - `Kumas.kt` & `KumasShader.kt` — spring physics, hit ring buffer (`MAX_HITS = 10`), API 33+ `RuntimeShader` (`KUMAS_AGSL`, capped at 1.5 px/dp, 20 fps while swaying) and API 26–32 Canvas fallback.
+  - `Dinlenme.kt` — shared idle rule: after 6 s without interaction the cloth and ribbon ease to a stop and request **no frames** until woken (`uyanSinyal`). Gravity light redraws the cloth but does not restart the sway.
   - `Kurdele.kt` — notched, stitched satin pull/tap ribbon button.
+  - `Ilmek.kt` — `IlmekSirasi`, stitches that tighten step by step (infinite transition only while running).
   - `Parcalar.kt` — `DonenSayi`, `AcilanYazi`, `DokumaSecici`, `DikisKademe`, `SatinDugme`, `KadifeAnahtar`, `RotaYarisi`, `IplikCubugu`, `Dugum`, `GecikmeCizgisi`.
+
+## One-Tap Connection Optimizer (`core/tunnel/BaglantiIyilestirici.kt`)
+- Flow: `WifiOlcer.olc()` (RSSI, band, link speed, router latency via a protected socket to the default gateway) → `measureRtt(7)` → `TunnelManager.findLowestPingRoute()` → `measureRtt(7)` again. Keeps the new route only if median + jitter drops by at least `max(3 ms, 10%)` (`IyilestirmeKarari.belirginIyi`), otherwise `restoreRoute()` puts the old one back.
+- Sets Speed Boost to `FAST` only from `OFF`, with Data Saver off and DNS on Cloudflare fast or custom (`FAST` would override Security/AdGuard DNS).
+- Waits on the `Job` returned by `findLowestPingRoute()`; a cancelled job or changed `networkKey` means another operation owns the tunnel, so it steps back without touching the route.
+- Needs only `ACCESS_WIFI_STATE`. Android does not let an app change channel, band, network or router settings, and the low-latency Wi-Fi lock works only while the app is in the foreground, so the UI must not promise those.
 
 ## One-Tap Updater (`core/update/AppUpdater.kt`, `UpdateReceiver.kt`)
 - Checks `https://api.github.com/repos/Emirhanbaba31/perde-vpn/releases/latest`.

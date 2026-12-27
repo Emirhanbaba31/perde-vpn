@@ -62,7 +62,7 @@ private class KurdeleAnim {
     var side: Int = 0
     var fromSide: Int = 0
     var flipStartSec: Double = -9.0
-    var originNs: Long = 0L
+    val dinlenme = Dinlenme()
     var nowSec: Double = 0.0
     var pullPx: Float = 0f
     var velPx: Float = 0f
@@ -129,16 +129,19 @@ fun Kurdele(
                     abs(anim.velPx) > 0.1f ||
                     (!azHareket && (anim.nowSec - anim.flipStartSec) < 1.3)
                 if (sonCizimNs != 0L && !hareketli) {
-                    if (azHareket) {
+                    if (azHareket || (anim.dinlenme.durdu && anim.amp < 0.01f)) {
                         anim.uyanSinyal.receive()
+                        sonCizimNs = 0L
                     } else {
                         withTimeoutOrNull(30L) { anim.uyanSinyal.receive() }
                     }
                 }
                 withFrameNanos { simdiNs ->
-                    if (anim.originNs == 0L) anim.originNs = simdiNs
-                    anim.nowSec = (simdiNs - anim.originNs) * 1e-9
-                    val targetAmp = if (azHareket) 0f else 0.35f
+                    // Dinlenirken saat de durur; uyanınca dönüş animasyonu atlanmasın.
+                    val dt = if (sonCizimNs == 0L) 0.016 else ((simdiNs - sonCizimNs) * 1e-9).coerceIn(0.0, 0.1)
+                    anim.nowSec += dt
+                    anim.dinlenme.adim(dt.toFloat(), hareketli || sonCizimNs == 0L)
+                    val targetAmp = if (azHareket) 0f else 0.35f * anim.dinlenme.hiz
                     anim.amp += (targetAmp - anim.amp) * 0.03f
                     val springForce = if (anim.hold) 0f else (0f - anim.pullPx) * 0.13f
                     anim.velPx += springForce

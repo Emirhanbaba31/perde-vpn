@@ -36,6 +36,27 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: python3 .github/cihaz/dene.py app/build/outputs/apk/debug/app-universal-debug.apk
+      - name: Shrink screenshots
+        if: always()
+        run: |
+          pip install -q pillow --break-system-packages
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          Path("kucuk").mkdir(exist_ok=True)
+          for i, p in enumerate(sorted(Path("goruntuler").glob("*.png"))):
+              try:
+                  g = Image.open(p).convert("RGB")
+              except Exception as e:
+                  print(p, e)
+                  continue
+              g.resize((g.width // 2, g.height // 2), Image.LANCZOS).save(Path("kucuk") / (p.stem + ".jpg"), quality=82)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kucuk-${{ matrix.api }}
+          path: kucuk
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -1,5 +1,5 @@
 """Emülatörde uçtan uca deneme: kur, bağlan, reklam adreslerini sor, ekranları gez."""
-import re, subprocess, sys, time, xml.etree.ElementTree as ET
+import gzip, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 
 PKT = "app.perde.vpn"
@@ -21,25 +21,57 @@ def cek(ad):
     (CIKTI / f"{ad}.png").write_bytes(r.stdout)
 
 
+def kareler():
+    m = re.search(r"Total frames rendered: (\d+)", sh(f"dumpsys gfxinfo {PKT}"))
+    return int(m.group(1)) if m else -1
+
+
+def dinlen(en_cok=25):
+    """Kumaş ve kurdele durana kadar bekler; emülatör çizerken ekran ağacı okunamıyor."""
+    son = time.time() + en_cok
+    while time.time() < son:
+        k = kareler()
+        time.sleep(2)
+        if 0 <= kareler() - k <= 3:
+            return True
+    return False
+
+
 def agac():
-    for _ in range(4):
-        sh("uiautomator dump /sdcard/u.xml")
+    """Uygulamanın ekran ağacı; okunamazsa None (eksik yazıdan ayrı bir hatadır)."""
+    for deneme in range(5):
+        sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml", 90)
+        ham = subprocess.run(["adb", "exec-out", "cat", "/sdcard/u.xml"], capture_output=True, timeout=30).stdout
         try:
-            return ET.fromstring(subprocess.run(["adb", "exec-out", "cat", "/sdcard/u.xml"], capture_output=True, timeout=30).stdout)
+            a = ET.fromstring(ham)
+            if any(n.get("package") == PKT and (n.get("text") or n.get("content-desc")) for n in a.iter("node")):
+                return a
         except ET.ParseError:
-            time.sleep(1)
-    return ET.fromstring("<x/>")
+            pass
+        dinlen(10)
+    return None
 
 
-def bul(yazi):
+def bul(yazi, a=None):
+    a = agac() if a is None else a
+    if a is None:
+        return None
     # Önce tam eşleşme: "Bağlan" ararken "Bağlantı" bulunmasın.
-    dugumler = [(n, (n.get("text", ""), n.get("content-desc", ""))) for n in agac().iter("node")]
+    dugumler = [(n, (n.get("text", ""), n.get("content-desc", ""))) for n in a.iter("node")]
     sirali = [n for n, y in dugumler if yazi in y] + [n for n, y in dugumler if any(yazi in t for t in y)]
     for n in sirali:
         if n.get("bounds"):
             x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
             return (x1 + x2) // 2, (y1 + y2) // 2
     return None
+
+
+def yazi_var(ad, yazi):
+    a = agac()
+    if a is None:
+        denetle(ad, False, "EKRAN OKUNAMADI (yazı eksik demek değildir, kareye bak)")
+    else:
+        denetle(ad, bul(yazi, a) is not None, f"aranan: {yazi}")
 
 
 # Yavaş emülatörde uiautomator ağacı alınamayabilir; ana ekranın sabit yerleri (genişlik, yükseklik oranı).
@@ -80,7 +112,12 @@ adb("logcat", "-c")
 sh(f"am start -W -n {PKT}/.MainActivity")
 time.sleep(5)
 cek("1-kapali")
-denetle("açılış", bul("veya aşağı çek") is not None)
+denetle("kumaş dinlendi", dinlen())
+k0 = kareler()
+time.sleep(10)
+bos = kareler() - k0
+denetle("boşta 10 sn'de en çok 5 kare", 0 <= bos <= 5, f"{bos} kare")
+yazi_var("açılış", "veya aşağı çek")
 
 dokun("veya aşağı çek", 0.5)
 cek("2-baglaniyor")
@@ -114,12 +151,10 @@ if bagli:
         time.sleep(0.4)
     cek("4-carpma")
 
-for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı", "Gecikme"), ("Ayarlar", "Güncelleme"))):
+for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı", "iyileştir"), ("Ayarlar", "Güncelleme"))):
     if dokun(ekran, 2.5):
-        if len(list(agac().iter("node"))):
-            denetle(f"{ekran} ekranı", bul(metin) is not None)
-        else:
-            print("ATLANDI", ekran, "(ekran ağacı okunamadı, görüntüye bak)")
+        dinlen()
+        yazi_var(f"{ekran} ekranı", metin)
         cek(f"5-{i}-{ekran}")
         sh("input swipe 500 1500 500 500 300")
         time.sleep(1.5)
@@ -129,6 +164,25 @@ for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı
         cek(f"5-{i}-{ekran}-c")
         sh("input keyevent BACK")
         time.sleep(1.5)
+
+SONUCLAR = ("Daha iyi", "Zaten en iyi yolda", "Ölçüldü")
+if dokun("Bağlantı", 2.5):
+    dinlen()
+    dugme = next((x for x in ("Wi-Fi'yi iyileştir", "Bağlantıyı iyileştir") if bul(x)), "Wi-Fi'yi iyileştir")
+    if dokun(dugme, 1.5):
+        cek("5-3-iyilestirme-suruyor")
+        bas, sonuc = time.time(), None
+        while time.time() - bas < 150 and not sonuc:
+            a = agac()
+            sonuc = next((x for x in SONUCLAR + ("Durduruldu", "Ölçülemedi") if a is not None and bul(x, a)), None)
+        denetle("iyileştirme sonuç verdi", sonuc in SONUCLAR, f"{sonuc}, {time.time() - bas:.0f} sn")
+        cek("5-3-iyilestirme-sonuc")
+        if bagli:
+            denetle("iyileştirme tüneli düşürmedi", "tun0" in sh("ip addr show tun0"))
+            a = ip("googleads.g.doubleclick.net")
+            denetle("iyileştirmeden sonra süzgeç çalışıyor", a in ("0.0.0.0", "127.0.0.1", "::"), a)
+    sh("input keyevent BACK")
+    time.sleep(1.5)
 
 if dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 6):
     tamam = False
@@ -148,14 +202,17 @@ sh("cmd statusbar collapse")
 time.sleep(1)
 if bagli:
     dokun("Bağlantıyı kes", 3)
-    denetle("bağlantı kesildi", bul("veya aşağı çek") is not None or bul("Kapalı") is not None)
+    dinlen()
+    yazi_var("bağlantı kesildi", "veya aşağı çek")
     cek("8-kesildi")
 
 gunluk = adb("logcat", "-d", "-v", "time", zaman=60)
-(CIKTI / "logcat.txt").write_text(gunluk, encoding="utf-8")
+with gzip.open(CIKTI / "logcat.txt.gz", "wt", encoding="utf-8") as f:
+    f.write(gunluk)
 for satir in gunluk.splitlines():
     if re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal|RuntimeShader|SkSL", satir):
         print(satir)
+denetle("gölgelendirici hatasız", not re.search(r"RuntimeShader.*(rror|xception)|SkSL.*rror", gunluk))
 denetle("çökme yok", not re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal", gunluk))
 print("\nSONUÇ:", "hepsi geçti" if not hatalar else hatalar)
 sys.exit(1 if hatalar else 0)

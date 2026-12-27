@@ -131,6 +131,8 @@ class KumasState {
     internal var activeHits: Int = 0
     internal var reduced: Float = 0f
     internal var uyan: Boolean = true
+    private var akisUyan: Boolean = true
+    private val dinlenme = Dinlenme()
     internal val uyanSinyal = Channel<Unit>(Channel.CONFLATED)
     internal val kareTick = mutableLongStateOf(0L)
 
@@ -141,10 +143,12 @@ class KumasState {
         if (y.isFinite()) this.camY.t = y.coerceIn(-1.5f, 1.5f)
         if (zoom.isFinite()) this.camZoom.t = zoom.coerceIn(0.65f, 1.85f)
         if (tilt.isFinite()) this.camTilt.t = tilt.coerceIn(-1.5f, 1.5f)
+        akisUyan = true
         uyan = true
         uyanSinyal.trySend(Unit)
     }
 
+    /** Işık kayması kumaşı yeniden aydınlatır ama dalgalanmayı uyandırmaz; elde tutulan telefon pili yemesin. */
     fun isik(x: Float, y: Float) {
         if (x.isFinite()) lightX.t = x.coerceIn(-0.5f, 1.5f)
         if (y.isFinite()) lightY.t = y.coerceIn(-0.5f, 1.5f)
@@ -162,6 +166,7 @@ class KumasState {
         slot.type = 0f
         slot.seed = Random.nextFloat()
         activeHits = sayAktifDarbe()
+        akisUyan = true
         uyan = true
         uyanSinyal.trySend(Unit)
     }
@@ -182,6 +187,7 @@ class KumasState {
         } else {
             pressStr.t = 0f
         }
+        akisUyan = true
         uyan = true
         uyanSinyal.trySend(Unit)
     }
@@ -195,23 +201,31 @@ class KumasState {
         return c
     }
 
-    internal fun mesgulMu(): Boolean =
-        uyan ||
+    /** Işık yayları dışında hareket var mı? */
+    private fun akisMesgul(): Boolean =
+        akisUyan ||
             activeHits > 0 ||
             pressStr.v > 0.002f || pressStr.t > 0.002f ||
             cover.mesgulMu(0.0005f) ||
             coverLag.mesgulMu(0.0005f) ||
             tintR.mesgulMu() || tintG.mesgulMu() || tintB.mesgulMu() ||
-            lightX.mesgulMu() || lightY.mesgulMu() ||
             camX.mesgulMu() || camY.mesgulMu() ||
             camZoom.mesgulMu() || camTilt.mesgulMu() ||
             calm.mesgulMu()
+
+    internal fun mesgulMu(): Boolean = uyan || akisMesgul() || lightX.mesgulMu() || lightY.mesgulMu()
+
+    /** Kumaş durdu: yeni bir hareket gelene kadar kare çizilmez. */
+    internal val dinleniyor: Boolean
+        get() = !mesgulMu() && (reduced > 0.5f || dinlenme.durdu)
 
     internal fun adim(dtHam: Float, azHareket: Boolean) {
         val dt = dtHam.coerceIn(0f, 0.05f)
         val r = if (azHareket) 1f else 0f
         reduced = r
+        dinlenme.adim(dt, akisMesgul())
         uyan = false
+        akisUyan = false
 
         if (r > 0.5f) {
             cover.kritikAdim(12.0f, dt)
@@ -262,7 +276,7 @@ class KumasState {
         activeHits = aktif
 
         if (r < 0.5f) {
-            time += dt
+            time += dt * dinlenme.hiz
         }
         kareTick.longValue++
     }
@@ -285,10 +299,11 @@ fun Kumas(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var sonCizimNs = 0L
             while (true) {
-                if (sonCizimNs != 0L && !state.mesgulMu()) {
-                    if (etkinAzHareket) {
+                if (sonCizimNs != 0L) {
+                    if (state.dinleniyor) {
                         state.uyanSinyal.receive()
-                    } else {
+                        sonCizimNs = 0L
+                    } else if (!state.mesgulMu()) {
                         withTimeoutOrNull(IDLE_INTERVAL_NS / 1_000_000L) {
                             state.uyanSinyal.receive()
                         }

@@ -358,6 +358,15 @@ class PerdeViewModel(
         }
     }
 
+    val iyilestirme = container.iyilestirici.durum
+    fun iyilestir() = container.iyilestirici.basla()
+    fun iyilestirmeyiDurdur() = container.iyilestirici.durdur()
+    fun iyilestirmeyiGeriAl() {
+        container.iyilestirici.geriAl()
+        _snackbarMessages.trySend("Önceki yola dönülüyor.")
+    }
+    fun mobilAgda(): Boolean = container.networkFingerprintProvider.currentNetworkKey().startsWith("cell")
+
     val filterState = container.filter.durum
     val updateState = container.updater.durum
     private var updateJob: kotlinx.coroutines.Job? = null

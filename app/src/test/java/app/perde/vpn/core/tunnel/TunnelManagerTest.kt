@@ -1271,4 +1271,38 @@ class TunnelManagerTest {
         assertNull(manager.state.value.pingOptimization)
         assertEquals(0, backend.setDownCalls)
     }
+
+    @Test
+    fun restoreRouteReturnsToPreviousRouteWithoutDroppingTunnel() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(
+            workingEndpoints = setOf("162.159.192.1:2408", "162.159.193.1:2408"),
+            yieldOnSuspend = true,
+        )
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = FakeWarpApi(),
+            logStore = ConnectionLogStore(),
+            networkKeyProvider = { "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+        )
+        assertNull(manager.restoreRoute("162.159.193.1:2408", DpiPreset.LIGHT))
+        manager.connect()
+        advanceUntilIdle()
+
+        manager.restoreRoute("162.159.193.1:2408", DpiPreset.LIGHT)
+        advanceUntilIdle()
+
+        val connected = manager.state.value.status as TunnelStatus.Connected
+        assertEquals("162.159.193.1:2408", connected.activeEndpoint)
+        assertEquals(DpiPreset.LIGHT, connected.activePreset)
+        assertEquals("162.159.193.1:2408", backend.currentEndpoint)
+        assertEquals("162.159.193.1:2408", store.getNetworkMemory()["wifi:home"]?.endpoint)
+        assertEquals(0, backend.setDownCalls)
+    }
 }

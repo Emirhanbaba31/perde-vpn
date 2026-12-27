@@ -19,7 +19,7 @@ class NetworkFingerprintProvider(
         appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
     fun currentNetworkKey(): String {
-        val underlying = findActiveUnderlyingNetwork() ?: return "other"
+        val underlying = underlyingNetwork() ?: return "other"
         return computeKeyForNetwork(underlying)
     }
 
@@ -65,7 +65,8 @@ class NetworkFingerprintProvider(
         }
     }
 
-    private fun findActiveUnderlyingNetwork(): Network? {
+    /** VPN'in altındaki gerçek ağ. */
+    fun underlyingNetwork(): Network? {
         val active = connectivityManager.activeNetwork
         if (active != null) {
             val caps = connectivityManager.getNetworkCapabilities(active)

@@ -6,7 +6,9 @@ import app.perde.vpn.core.data.ConnectionLogStore
 import app.perde.vpn.core.data.PerdeRepository
 import app.perde.vpn.core.filter.FilterController
 import app.perde.vpn.core.network.NetworkFingerprintProvider
+import app.perde.vpn.core.network.WifiOlcer
 import app.perde.vpn.core.tunnel.AmneziaGoBackendAdapter
+import app.perde.vpn.core.tunnel.BaglantiIyilestirici
 import app.perde.vpn.core.tunnel.TunnelManager
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
@@ -42,6 +44,16 @@ class AppContainer(
         onNotificationStateChanged = onNotificationStateChanged,
         scope = applicationScope,
         selfPackageName = appContext.packageName,
+    )
+
+    val iyilestirici = BaglantiIyilestirici(
+        rota = tunnelManager,
+        ayarOku = repository::getSettings,
+        ayarYaz = repository::updateSettings,
+        agOlc = WifiOlcer(appContext, networkFingerprintProvider::underlyingNetwork, backend::protectSocket, ::bagliMi)::olc,
+        gecikmeOlc = { warpApi.measureRtt(samples = 7) },
+        scope = applicationScope,
+        log = { logStore.log("IYILESTIR", it) },
     )
 
     private fun bagliMi() = tunnelManager.state.value.status is TunnelStatus.Connected

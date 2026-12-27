@@ -38,7 +38,7 @@ class TunnelManager(
     private val networkSwitchDebounceMs: Long? = null,
     private val networkStallCheckMs: Long? = null,
     private val selfPackageName: String = "app.perde.vpn",
-) {
+) : RotaKontrol {
     private val opMutex = Mutex()
     private val pcIdentityMutex = Mutex()
     private val opJobLock = Any()
@@ -59,7 +59,7 @@ class TunnelManager(
     private var lastSampleTimeMs: Long = 0L
 
     private val _state = MutableStateFlow(TunnelUiState())
-    val state: StateFlow<TunnelUiState> = _state.asStateFlow()
+    override val state: StateFlow<TunnelUiState> = _state.asStateFlow()
 
     init {
         backend.setAlwaysOnCallback {
@@ -77,18 +77,17 @@ class TunnelManager(
         }
     }
 
-    private fun enqueueOp(block: suspend () -> Unit) {
+    private fun enqueueOp(block: suspend () -> Unit): Job =
         synchronized(opJobLock) {
             val previous = currentOpJob
             previous?.cancel()
-            currentOpJob = scope.launch(ioDispatcher) {
+            scope.launch(ioDispatcher) {
                 previous?.join()
                 opMutex.withLock {
                     block()
                 }
-            }
+            }.also { currentOpJob = it }
         }
-    }
 
     private fun handleExternalTunnelDown() {
         scope.launch(ioDispatcher) {
@@ -172,7 +171,7 @@ class TunnelManager(
         }
     }
 
-    fun cancelPingOptimization() {
+    override fun cancelPingOptimization() {
         if (_state.value.pingOptimization == null) return
         restoreOnOptimizeCancel = true
         synchronized(opJobLock) {
@@ -180,16 +179,24 @@ class TunnelManager(
         }
     }
 
-    fun findLowestPingRoute() {
+    override fun findLowestPingRoute(): Job? {
         val snapshot = _state.value
-        val connected = snapshot.status as? TunnelStatus.Connected ?: return
-        if (!snapshot.isBuiltinWarp) return
-        if (snapshot.pingOptimization != null) return
+        val connected = snapshot.status as? TunnelStatus.Connected ?: return null
+        if (!snapshot.isBuiltinWarp) return null
+        if (snapshot.pingOptimization != null) return null
 
         restoreOnOptimizeCancel = false
-        enqueueOp {
+        return enqueueOp {
             findLowestPingRouteInternal(connected)
         }
+    }
+
+    /** İyileştirme kazandırmadıysa ya da geri alındıysa önceki yola döner. */
+    override fun restoreRoute(endpoint: String, preset: DpiPreset): Job? {
+        val snapshot = _state.value
+        if (snapshot.status !is TunnelStatus.Connected || !snapshot.isBuiltinWarp) return null
+        restoreOnOptimizeCancel = false
+        return enqueueOp { restoreRouteInternal(endpoint, preset) }
     }
 
     suspend fun sampleLiveStats(): TunnelStats? {
@@ -815,6 +822,71 @@ class TunnelManager(
         }
     }
 
+    /** Çalışan tüneli `DOWN` olmadan başka bir WARP yoluna geçirir; yol yanıt verdiyse true. */
+    private suspend fun applyRoute(
+        identity: WarpIdentity,
+        settings: AppSettings,
+        endpoint: String,
+        preset: DpiPreset,
+    ): Boolean {
+        val tuning = settings.effectiveTuning()
+        val config = PerdeConfigCodec.parseToAwgConfig(
+            confText = PerdeConfigCodec.buildWarpRuntimeConf(
+                identity = identity,
+                endpoint = endpoint,
+                dpiPreset = preset,
+                settings = settings,
+            ),
+            excludedPackages = settings.excludedPackages,
+            selfPackageName = selfPackageName,
+            appSplitMode = settings.appSplitMode,
+            includedPackages = settings.includedPackages,
+        )
+        val startMs = System.currentTimeMillis()
+        backend.setUp(name = TUNNEL_NAME, config = config, isMetered = tuning.forceMetered)
+        val probeDeferred = if (tuning.keepaliveSec == 0) {
+            scope.async(ioDispatcher) { runCatching { warpApi.fetchTrace() }.getOrNull() }
+        } else {
+            null
+        }
+        return try {
+            waitForTunnelHandshakeOrRx(
+                attemptStartMs = startMs,
+                timeoutMs = (watchdogTimeoutMs ?: tuning.watchdogTimeoutMs).coerceAtMost(2_500L),
+                pollMs = watchdogPollMs ?: tuning.watchdogPollMs,
+            )
+        } finally {
+            probeDeferred?.cancel()
+        }
+    }
+
+    private suspend fun restoreRouteInternal(endpoint: String, preset: DpiPreset) {
+        val connected = _state.value.status as? TunnelStatus.Connected ?: return
+        if (connected.activeEndpoint == endpoint && connected.activePreset == preset) return
+        val identity = store.getWarpIdentity() ?: return
+        val ready = try {
+            applyRoute(identity, store.getSettings(), endpoint, preset)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!ready) {
+            logStore.log("PING_OPT", "Önceki yol yanıt vermedi; yeniden bağlanılıyor.")
+            connectInternal(forcedNetworkKey = connected.networkKey)
+            return
+        }
+        store.saveWorkingEndpoint(
+            networkKey = connected.networkKey,
+            record = WorkingEndpointRecord(endpoint, preset, System.currentTimeMillis()),
+        )
+        updateState { current ->
+            val c = current.status as? TunnelStatus.Connected ?: return@updateState current
+            current.copy(status = c.copy(activeEndpoint = endpoint, activePreset = preset), rtt = null)
+        }
+        logStore.log("PING_OPT", "Önceki yola dönüldü: $endpoint ($preset)")
+    }
+
     private suspend fun findLowestPingRouteInternal(initialConnected: TunnelStatus.Connected) {
         val latestConnected = _state.value.status as? TunnelStatus.Connected ?: return
         if (!_state.value.isBuiltinWarp) return
@@ -828,8 +900,6 @@ class TunnelManager(
         val candidates = FallbackPlanner.gamingProbeEndpoints(originalEndpoint)
         if (candidates.isEmpty()) return
 
-        val probeTimeoutMs = (watchdogTimeoutMs ?: tuning.watchdogTimeoutMs).coerceAtMost(2_500L)
-        val probePollMs = watchdogPollMs ?: tuning.watchdogPollMs
         val preferredProbePreset = DpiPreset.LIGHT.cappedAt(tuning.maxDpiPreset)
 
         data class ProbeWinner(
@@ -844,44 +914,10 @@ class TunnelManager(
         val results = arrayOfNulls<Int>(candidates.size)
 
         suspend fun swapTo(endpoint: String, preset: DpiPreset): Boolean {
-            val confText = PerdeConfigCodec.buildWarpRuntimeConf(
-                identity = identity,
-                endpoint = endpoint,
-                dpiPreset = preset,
-                settings = settings,
-            )
-            val config = PerdeConfigCodec.parseToAwgConfig(
-                confText = confText,
-                excludedPackages = settings.excludedPackages,
-                selfPackageName = selfPackageName,
-                appSplitMode = settings.appSplitMode,
-                includedPackages = settings.includedPackages,
-            )
-            val startMs = System.currentTimeMillis()
             // Record target BEFORE setUp so cancellation mid-setUp still knows to restore original route.
             lastAppliedEndpoint = endpoint
             lastAppliedPreset = preset
-            backend.setUp(
-                name = TUNNEL_NAME,
-                config = config,
-                isMetered = tuning.forceMetered,
-            )
-            val probeDeferred = if (tuning.keepaliveSec == 0) {
-                scope.async(ioDispatcher) {
-                    runCatching { warpApi.fetchTrace() }.getOrNull()
-                }
-            } else {
-                null
-            }
-            return try {
-                waitForTunnelHandshakeOrRx(
-                    attemptStartMs = startMs,
-                    timeoutMs = probeTimeoutMs,
-                    pollMs = probePollMs,
-                )
-            } finally {
-                probeDeferred?.cancel()
-            }
+            return applyRoute(identity, settings, endpoint, preset)
         }
 
         suspend fun safeSwap(endpoint: String, preset: DpiPreset): Boolean {

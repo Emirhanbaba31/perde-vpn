@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.perde.vpn.core.tunnel.AppSettings
 import app.perde.vpn.core.tunnel.DpiPreset
@@ -68,7 +69,8 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
         }
     }
     val yasam = LocalLifecycleOwner.current
-    val olc = bagli && arama == null
+    val iyilestirme by vm.iyilestirme.collectAsStateWithLifecycle()
+    val olc = bagli && arama == null && !iyilestirme.suruyor
     LaunchedEffect(olc) {
         if (olc) {
             yasam.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -85,7 +87,8 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
     var ipAcik by rememberSaveable { mutableStateOf(false) }
 
     SayfaGovdesi(ust) {
-        Giris(0) {
+        Giris(0) { IyilestirmeBolumu(vm, tunel, iyilestirme) }
+        Giris(1) {
             BolumBasligi("Gecikme")
             val rtt = tunel.rtt.takeIf { bagli }
             if (rtt != null) {
@@ -105,7 +108,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
                     if (arama != null) "${arama.currentIndex}/${arama.totalCandidates} deneniyor, durdur" else "En düşük pingli rotayı bul",
                     { if (arama != null) vm.cancelPingOptimization() else vm.findLowestPingRoute() },
                     Modifier.fillMaxWidth().padding(top = 18.dp),
-                    acik = bagli,
+                    acik = bagli && !iyilestirme.suruyor,
                 )
                 AnimatedVisibility(son != null && bagli) {
                     son?.let { p ->
@@ -119,7 +122,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
                 }
             }
         }
-        Giris(1) {
+        Giris(2) {
             BolumBasligi("Çıkış")
             val iz = tunel.trace
             Satir(
@@ -152,7 +155,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
                 Satir("Yükleme", baytYaz(tunel.stats.txBytes) + " toplam", baytYaz(tunel.txBytesPerSec) + "/sn")
             }
         }
-        Giris(2) {
+        Giris(3) {
             BolumBasligi("Gizleme gücü")
             DikisKademe(
                 listOf("Kapalı", "Hafif", "Dengeli", "Güçlü"),
@@ -163,7 +166,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
             )
             Aciklama(if (tunel.isBuiltinWarp) "Operatör VPN'i engelliyorsa artır." else "Özel profil kendi ayarını kullanır.")
         }
-        Giris(3) {
+        Giris(4) {
             BolumBasligi("Hız")
             DikisKademe(
                 listOf("Normal", "Dengeli", "Hızlı", "Turbo", "Oyun"),
@@ -173,7 +176,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
             )
             Aciklama(hizNotu(ayar.speedBoostPreset))
         }
-        Giris(4) {
+        Giris(5) {
             BolumBasligi("Profiller")
             ProfilBolumu(vm)
         }

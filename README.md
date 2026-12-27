@@ -11,10 +11,11 @@ En son derlenmiş `.apk` dosyalarını **Releases** sayfasından doğrudan telef
 ## Özellikler
 
 - **Cihaz İçi DNS Reklam & İzleyici Engelleme:** Tünel çekirdeğinin (`libam-go.so`) içine gömülü süzgeçle 3 kademeli koruma (**Temel / Dengeli / Sıkı**). UDP/TCP 53 denetimi, DoT (853) ve bilinen DoH (443) adreslerinin engellenmesi, CNAME/SVCB/HTTPS ile gizlenmiş izleyici yakalama, alan adı bazında geçici/süresiz izin veya engelleme, uygulama başına süzme muafiyeti ve günlük sayaç. Listeler henüz inmemişse veya derlemede süzgeç yoksa geçici olarak AdGuard DNS yedeğine düşer.
-- **Kadife Arayüz:** API 33+ cihazlarda AGSL kumaş gölgelendiricisi (API 26–32'de Canvas yedeği), eğimle kayan ışık, engellenen reklamların kumaşa arkadan çarpması ve çekilebilir saten kurdele. Sistemde "hareketi azalt" açıksa animasyonlar kısıtlanır.
+- **Kadife Arayüz:** API 33+ cihazlarda AGSL kumaş gölgelendiricisi (API 26–32'de Canvas yedeği), eğimle kayan ışık, engellenen reklamların kumaşa arkadan çarpması ve çekilebilir saten kurdele. Altı saniye dokunulmayınca sahne durur ve pil harcamaz. Sistemde "hareketi azalt" açıksa animasyonlar kısıtlanır.
 - **Tek Dokunuşla Sunucusuz Gizlilik:** Hesap veya sunucu kurmadan arka planda otomatik anonim Cloudflare WARP kaydı (Kilitli Mod ve DNS engellerine karşı IP yedekli).
 - **AmneziaWG DPI Koruması & Akıllı Kurtarma:** Operatör kısıtlamalarına karşı 6 adımlı otomatik IPv4 + IPv6 endpoint ve DPI preset kurtarma.
 - **5 Kademeli Hızlandırma & Oyun Profili:** Normal / Dengeli / Hızlı / Turbo / Oyun profilleri, tünel içi gecikme ve oynama (`ms`) ölçümü, kesintisiz `UP → UP` geçişli **"En düşük pingli rotayı bul"** tarayıcısı.
+- **Tek Dokunuşla Wi-Fi İyileştirme:** Sinyali, bandı, modeme gecikmeyi ve tünel gecikmesini ölçer; daha hızlı rotaya geçer, yeniden ölçer, belirgin kazanç yoksa eski hâline döner. Sorunun Wi-Fi'de mi internette mi olduğunu söyler. Android izin vermediği için modem ayarlarını, kanalı ya da bandı değiştirmez; konum izni istemez.
 - **5 Kademeli Veri Tasarrufu:** Sınırlı ağ (metered) işareti, DPI sınırı ve akıllı keepalive kontrolü.
 - **PC için WARP Paketi:** Telefon kimliğinden ayrı izole PC WARP kimliğiyle AmneziaWG for Windows için 3 yedekli `.conf` paketi.
 - **Ağ Hafızası:** Konum izni istemeden Wi-Fi ve mobil operatörlere göre çalışan yolu hatırlar.
