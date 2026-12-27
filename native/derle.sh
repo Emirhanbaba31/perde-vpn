@@ -18,7 +18,28 @@ mkdir -p "$K/suzgec"; cp "$KOK"/suzgec/*.go "$K/suzgec/"; cp "$KOK"/kopru/* "$K/
 grep -q 'suzCihaz{tunnel}' "$K/vpn/vpn.go" || sed -i 's/device\.NewDevice(tunnel,/device.NewDevice(suzCihaz{tunnel},/' "$K/vpn/vpn.go"
 grep -q 'suzCihaz{tunnel}' "$K/vpn/vpn.go"
 cd "$K"
+# Kapanış yaması: soketler ağ kilidinden önce kapatılır. Gönderimi takılan bir iş kilidi tutar ve ancak soket
+# kapanınca uyanır; asıl sırada ikisi birbirini sonsuza dek bekler, ekran "bağlı" kalır.
+A=$IS/awg-go
+if [ ! -d "$A" ]; then
+  go mod download github.com/amnezia-vpn/amneziawg-go
+  cp -r "$(go list -m -f '{{.Dir}}' github.com/amnezia-vpn/amneziawg-go)" "$A.yeni"; chmod -R u+w "$A.yeni"; mv "$A.yeni" "$A"
+fi
+cp "$KOK/yama/kapanis_test.go" "$A/device/"
+if ! grep -q 'kadife: once soket' "$A/device/device.go"; then
+  if [ "$ABI" = test ]; then
+    if (cd "$A" && go test ./device -run TestGonderimTakiliykenKapanir -count=1 > "$IS/yamasiz.txt" 2>&1); then
+      echo "Test yamasiz cekirdekte de geciyor; hatayi yakalamiyor."; exit 1
+    fi
+    grep -q 'KAPANIS TAKILDI' "$IS/yamasiz.txt" || { cat "$IS/yamasiz.txt"; exit 1; }
+    echo "yamasiz cekirdek: KAPANIS TAKILDI (beklenen)"
+  fi
+  sed -i '/^func (device \*Device) BindClose() error {$/a\	// kadife: once soket\n\tif b := device.net.bind; b != nil {\n\t\tb.Close()\n\t}' "$A/device/device.go"
+  grep -q 'kadife: once soket' "$A/device/device.go"
+fi
+go mod edit -replace "github.com/amnezia-vpn/amneziawg-go=$A"
 if [ "$ABI" = test ]; then
+  (cd "$A" && go test ./device -race -run TestGonderimTakiliykenKapanir -count=20 && echo "yamali cekirdek: 20 kapanis tamam")
   go vet ./suzgec
   go test ./suzgec -race -count=1
   go test ./suzgec -run '^$' -bench . -benchtime 0.3s
