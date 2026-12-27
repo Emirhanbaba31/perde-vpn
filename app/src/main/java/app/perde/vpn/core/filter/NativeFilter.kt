@@ -37,6 +37,12 @@ object NativeFilter {
     @JvmStatic external fun durum(sonra: Long): String?
     @JvmStatic external fun dene(ad: String): Int
     @JvmStatic external fun yol(istek: String): Int
+    @JvmStatic external fun yigin()
+
+    /** Çekirdek takıldıysa işlerinin nerede beklediğini sistem kaydına yazar. */
+    fun yiginYaz() {
+        if (hazir) try { yigin() } catch (_: UnsatisfiedLinkError) { }
+    }
 
     /** Çalışan tünelin sunucusunu, VPN arayüzüne dokunmadan değiştirir. Eski çekirdekte false. */
     fun yolDegistir(istek: String): Boolean = hazir && try {

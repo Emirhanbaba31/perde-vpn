@@ -5,7 +5,7 @@ from pathlib import Path
 PKT = "app.perde.vpn"
 # "ekran" ve "islem" ayrı emülatörlerde aynı anda koşar; verilmezse hepsi sırayla.
 BOLUM = sys.argv[2] if len(sys.argv) > 2 else "hepsi"
-EKRAN, ISLEM = BOLUM != "islem", BOLUM != "ekran"
+EKRAN, ISLEM, DONGU = BOLUM in ("ekran", "hepsi"), BOLUM in ("islem", "hepsi"), BOLUM == "dongu"
 CIKTI = Path("goruntuler"); CIKTI.mkdir(exist_ok=True)
 hatalar = []
 
@@ -182,6 +182,46 @@ yazi_var("açılış", "veya aşağı çek")
 if ISLEM:
     c = iz()
     denetle("sızıntı ölçeri açık trafiği yakalıyor", "warp=off" in c, c)
+if DONGU:
+    # Art arda bağlan ve kes: kapanışın hiç takılmadığı sayılır.
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    kurdele = f"input tap {w // 2} {int(h * .915)}"
+
+    def say(desen):
+        return len(re.findall(desen, adb("logcat", "-d", "-s", "Tun/perde0:D", "Kadife:E", "AwgVPN:D")))
+
+    def bekle(desen, once, sn):
+        son = time.time() + sn
+        while time.time() < son:
+            if say(desen) > once:
+                return True
+            time.sleep(0.7)
+        return False
+
+    tur = kapanan = 0
+    bas = time.time()
+    while tur < 25 and time.time() - bas < 240:
+        el, kap = say("Received handshake response"), say("Device closed")
+        sh(kurdele)
+        if not bekle("Received handshake response", el, 25):
+            print("tur", tur, "bağlanamadı", flush=True)
+            break
+        tur += 1
+        adb("shell", "for i in 1 2 3 4 5 6; do ping -c1 -W1 d$i.doubleclick.net & ping -c1 -W1 w$i.wikipedia.org & done >/dev/null 2>&1; sleep 0.4")
+        sh(kurdele)
+        if not bekle("Device closed", kap, 12):
+            time.sleep(6)
+            cek("9-takildi")
+            break
+        kapanan += 1
+        time.sleep(1.2)
+    denetle("art arda bağlan ve kes takılmadı", tur >= 8 and kapanan == tur, f"{tur} bağlantı, {kapanan} kapanış, {time.time() - bas:.0f} sn")
+    yigin = adb("logcat", "-d", "-s", "SuzgecYigin:E", "Kadife:E")
+    (CIKTI / "yigin.txt").write_text(yigin, encoding="utf-8")
+    for satir in yigin.splitlines()[:400]:
+        print("YIGIN", satir[33:200])
+    sys.exit(1 if hatalar else 0)
+
 dokun("veya aşağı çek", 0.5)
 cek("2-baglaniyor")
 bagli = False

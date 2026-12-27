@@ -12,6 +12,7 @@ extern char *suzgecDurum(long long sonra);
 extern void suzgecKaydet(int temizle);
 extern int suzgecDene(struct go_string s);
 extern int suzgecYol(struct go_string s);
+extern void suzgecYigin(void);
 
 #define AD(x) Java_app_perde_vpn_core_filter_NativeFilter_##x
 #define METIN(e, j) \
@@ -115,6 +116,8 @@ JNIEXPORT jint JNICALL AD(dene)(JNIEnv *env, jclass c, jstring s)
 	(*env)->ReleaseStringUTFChars(env, s, m);
 	return n;
 }
+
+JNIEXPORT void JNICALL AD(yigin)(JNIEnv *env, jclass c) { suzgecYigin(); }
 
 JNIEXPORT jint JNICALL AD(yol)(JNIEnv *env, jclass c, jstring s)
 {

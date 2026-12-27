@@ -7,6 +7,7 @@ extern int suzgecUid(int proto, const char *kay, int kayP, const char *hed, int 
 import "C"
 import (
 	"net/netip"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -139,6 +140,18 @@ func suzgecYol(istek string) int32 {
 		uygulandi = 0
 	}
 	return uygulandi
+}
+
+// suzgecYigin, bütün işlerin o an nerede beklediğini sistem kaydına yazar (takılan kapanış teşhisi).
+//
+//export suzgecYigin
+func suzgecYigin() {
+	b := make([]byte, 1<<20)
+	for _, satir := range strings.Split(string(b[:runtime.Stack(b, true)]), "\n") {
+		if satir != "" {
+			shared.LogError("SuzgecYigin", "%s", satir)
+		}
+	}
 }
 
 //export suzgecDene

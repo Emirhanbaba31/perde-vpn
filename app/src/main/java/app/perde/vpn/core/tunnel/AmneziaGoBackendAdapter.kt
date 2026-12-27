@@ -6,6 +6,8 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import app.perde.vpn.core.filter.NativeFilter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.amnezia.awg.backend.AbstractBackend
 import org.amnezia.awg.backend.GoBackend
@@ -95,7 +97,16 @@ class AmneziaGoBackendAdapter(
     override suspend fun setDown(name: String) = withContext(Dispatchers.IO) {
         val tunnel = tunnelFor(name)
         if (goBackend.getState(tunnel) != Tunnel.State.DOWN) {
-            goBackend.setState(tunnel, Tunnel.State.DOWN, null)
+            val watchdog = launch(Dispatchers.Default) {
+                delay(STUCK_SHUTDOWN_MS)
+                Log.e("Kadife", "Tunnel shutdown is stuck")
+                NativeFilter.yiginYaz()
+            }
+            try {
+                goBackend.setState(tunnel, Tunnel.State.DOWN, null)
+            } finally {
+                watchdog.cancel()
+            }
         }
         Unit
     }
@@ -158,5 +169,9 @@ class AmneziaGoBackendAdapter(
                 null
             }
         }.getOrNull()
+    }
+
+    private companion object {
+        const val STUCK_SHUTDOWN_MS = 4_000L
     }
 }
