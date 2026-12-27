@@ -85,6 +85,26 @@ def bul(yazi, a=None):
     return None
 
 
+def yol_izle():
+    """Rota değişirken bir uygulamanın trafiğinin hangi arayüzden çıkacağını sürekli sorar."""
+    sh("rm -f /data/local/tmp/dur")
+    return subprocess.Popen(["adb", "shell", "while [ ! -f /data/local/tmp/dur ]; do ip route get 8.8.8.8 uid 2000 2>&1 | head -n 1; sleep 0.05; done"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def yol_denetle(p):
+    sh("touch /data/local/tmp/dur")
+    try:
+        satirlar = p.communicate(timeout=20)[0].decode("utf-8", "replace").splitlines()
+    except subprocess.TimeoutExpired:
+        p.kill()
+        satirlar = p.communicate()[0].decode("utf-8", "replace").splitlines()
+    tunelde = [s for s in satirlar if " dev tun" in s]
+    disari = [s for s in satirlar if " dev " in s and " dev tun" not in s]
+    denetle("rota değişirken sızıntı yok", len(tunelde) >= 20 and not disari,
+            f"{len(tunelde)} tünelde, {len(disari)} dışarıda {disari[:1] or satirlar[:1]}")
+
+
 def yazi_var(ad, yazi):
     a = agac()
     if a is None:
@@ -190,6 +210,8 @@ if ISLEM and dokun("Bağlantı", 2.5):
     dinlen()
     dugme = next((x for x in ("Wi-Fi'yi iyileştir", "Bağlantıyı iyileştir") if bul(x)), "Wi-Fi'yi iyileştir")
     if dokun(dugme, 1.5):
+        if bagli:
+            yol = yol_izle()
         cek("5-3-iyilestirme-suruyor")
         bas, sonuc = time.time(), None
         while time.time() - bas < 150 and not sonuc:
@@ -198,6 +220,7 @@ if ISLEM and dokun("Bağlantı", 2.5):
         denetle("iyileştirme sonuç verdi", sonuc in SONUCLAR, f"{sonuc}, {time.time() - bas:.0f} sn")
         cek("5-3-iyilestirme-sonuc")
         if bagli:
+            yol_denetle(yol)
             denetle("iyileştirme tüneli düşürmedi", "tun0" in sh("ip addr show tun0"))
             a = ip("googleads.g.doubleclick.net")
             denetle("iyileştirmeden sonra süzgeç çalışıyor", a in ("0.0.0.0", "127.0.0.1", "::"), a)
@@ -213,8 +236,8 @@ if ISLEM and dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 6):
         time.sleep(4)
     cek("6-guncelle")
     denetle("güncelleme sonuç verdi", tamam)
-sh("input keyevent BACK")
-time.sleep(1.5)
+    sh("input keyevent BACK")
+    time.sleep(1.5)
 sh("cmd statusbar expand-notifications")
 time.sleep(2)
 cek("7-bildirim")

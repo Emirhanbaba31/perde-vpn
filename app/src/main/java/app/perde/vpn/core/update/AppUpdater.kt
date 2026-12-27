@@ -58,6 +58,10 @@ object UpdateLogic {
         return false
     }
 
+    /** "…/releases/tag/v2.1.0" yönlendirmesinden sürüm adı. */
+    fun etiket(adres: String?): String? =
+        adres?.substringAfter("/releases/tag/", "")?.substringBefore('?')?.takeIf { it.isNotEmpty() && '/' !in it }
+
     /** Telefonun işlemcisine uyan APK, yoksa hepsini içeren. */
     fun sec(r: Release, abis: List<String>): ReleaseAsset? =
         abis.firstNotNullOfOrNull { a -> r.assets.firstOrNull { it.name.endsWith("-$a.apk") } }
@@ -80,9 +84,25 @@ class AppUpdater(private val context: Context, private val bagliMi: () -> Boolea
         val istek = Request.Builder().url("https://api.github.com/repos/$DEPO/releases/latest")
             .header("Accept", "application/vnd.github+json").build()
         client.newCall(istek).execute().use { c ->
+            if (c.code == 403 || c.code == 429) return@withContext sinirdaDenetle()
             if (!c.isSuccessful) throw IOException("Sürüm bilgisi alınamadı (HTTP ${c.code})")
             json.decodeFromString<Release>(c.body.string()).takeIf { UpdateLogic.yeniMi(it.tag, BuildConfig.VERSION_NAME) }
         }
+    }
+
+    /**
+     * GitHub API, adres başına saatte 60 sorguya izin verir ve WARP çıkışını çok kişi paylaşır.
+     * Sınır dolduysa sürüm sayfasının yönlendirmesi en azından güncel olup olmadığını söyler.
+     */
+    private fun sinirdaDenetle(): Release? {
+        val istek = Request.Builder().url("https://github.com/$DEPO/releases/latest").head().build()
+        val etiket = client.newBuilder().followRedirects(false).build().newCall(istek).execute().use {
+            UpdateLogic.etiket(it.header("Location"))
+        } ?: throw IOException("GitHub şu an yanıt vermiyor. Biraz sonra yeniden dene.")
+        if (UpdateLogic.yeniMi(etiket, BuildConfig.VERSION_NAME)) {
+            throw IOException("$etiket çıktı ama GitHub şu an çok yoğun. Biraz sonra yeniden dene.")
+        }
+        return null
     }
 
     suspend fun indirVeKur(r: Release) = withContext(Dispatchers.IO) {

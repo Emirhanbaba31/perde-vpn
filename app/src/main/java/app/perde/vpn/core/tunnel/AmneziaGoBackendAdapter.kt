@@ -2,6 +2,8 @@ package app.perde.vpn.core.tunnel
 
 import android.content.Context
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.amnezia.awg.backend.AbstractBackend
@@ -40,13 +42,35 @@ class AmneziaGoBackendAdapter(
     }
 
     override suspend fun setUp(name: String, config: Config, isMetered: Boolean) = withContext(Dispatchers.IO) {
-        // AbstractBackend.setState(UP, newConfig) atomically swaps active configs under tunnelLock
-        // without dropping to DOWN first (avoiding cleartext leak & background startService traps).
+        // AbstractBackend.setState(UP, newConfig) keeps the service alive but internally goes DOWN -> UP: the old
+        // interface closes before the new one exists, so for about a second apps would leave with the real IP and
+        // without the ad filter. A sealed interface with the same routes covers that gap; Android replaces it
+        // in place when the new tunnel is established.
         val tunnel = tunnelFor(name)
         tunnel.metered = isMetered
-        goBackend.setState(tunnel, Tunnel.State.UP, config)
+        val seal = if (goBackend.getState(tunnel) == Tunnel.State.UP) sealGap(config, isMetered) else null
+        try {
+            goBackend.setState(tunnel, Tunnel.State.UP, config)
+        } finally {
+            runCatching { seal?.close() }
+        }
         Unit
     }
+
+    /** Nobody reads this interface, so traffic routed into it waits instead of leaking. */
+    private fun sealGap(config: Config, isMetered: Boolean): ParcelFileDescriptor? = runCatching {
+        val iface = config.`interface`
+        val builder = activeVpnService()?.builder ?: return@runCatching null
+        builder.setSession("Kadife")
+        iface.excludedApplications.forEach { builder.addDisallowedApplication(it) }
+        iface.includedApplications.forEach { builder.addAllowedApplication(it) }
+        iface.addresses.forEach { builder.addAddress(it.address, it.mask) }
+        iface.dnsServers.forEach { builder.addDnsServer(it) }
+        config.peers.flatMap { it.allowedIps }.forEach { builder.addRoute(it.address, it.mask) }
+        builder.setMtu(iface.mtu.orElse(1280))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(isMetered)
+        builder.establish()
+    }.onFailure { Log.w("Kadife", "Gap seal failed", it) }.getOrNull()
 
     override suspend fun setDown(name: String) = withContext(Dispatchers.IO) {
         val tunnel = tunnelFor(name)

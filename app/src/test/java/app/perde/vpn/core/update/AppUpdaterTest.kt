@@ -24,6 +24,14 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun etiketReadsVersionFromReleaseRedirect() {
+        assertEquals("v2.1.0", UpdateLogic.etiket("https://github.com/Emirhanbaba31/perde-vpn/releases/tag/v2.1.0"))
+        assertNull(UpdateLogic.etiket("https://github.com/Emirhanbaba31/perde-vpn/releases"))
+        assertNull(UpdateLogic.etiket("https://github.com/login?return_to=x"))
+        assertNull(UpdateLogic.etiket(null))
+    }
+
+    @Test
     fun secPrefersMatchingAbiOrderThenUniversalThenNull() {
         val arm64 = ReleaseAsset("Kadife-v2.0.1-arm64-v8a.apk", "https://example.test/arm64.apk")
         val arm32 = ReleaseAsset("Kadife-v2.0.1-armeabi-v7a.apk", "https://example.test/arm32.apk")
