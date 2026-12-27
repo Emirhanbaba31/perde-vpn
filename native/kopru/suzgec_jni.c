@@ -13,6 +13,7 @@ extern void suzgecKaydet(int temizle);
 extern int suzgecDene(struct go_string s);
 extern int suzgecYol(struct go_string s);
 extern void suzgecYigin(void);
+extern int suzgecSoket(int surum);
 
 #define AD(x) Java_app_perde_vpn_core_filter_NativeFilter_##x
 #define METIN(e, j) \
@@ -117,6 +118,7 @@ JNIEXPORT jint JNICALL AD(dene)(JNIEnv *env, jclass c, jstring s)
 	return n;
 }
 
+JNIEXPORT jint JNICALL AD(soket)(JNIEnv *env, jclass c, jint surum) { return suzgecSoket(surum); }
 JNIEXPORT void JNICALL AD(yigin)(JNIEnv *env, jclass c) { suzgecYigin(); }
 
 JNIEXPORT jint JNICALL AD(yol)(JNIEnv *env, jclass c, jstring s)

@@ -37,6 +37,7 @@ object NativeFilter {
     @JvmStatic external fun durum(sonra: Long): String?
     @JvmStatic external fun dene(ad: String): Int
     @JvmStatic external fun yol(istek: String): Int
+    @JvmStatic external fun soket(surum: Int): Int
     @JvmStatic external fun yigin()
 
     /** Çekirdek takıldıysa işlerinin nerede beklediğini sistem kaydına yazar. */
@@ -44,9 +45,16 @@ object NativeFilter {
         if (hazir) try { yigin() } catch (_: UnsatisfiedLinkError) { }
     }
 
-    /** Çalışan tünelin sunucusunu, VPN arayüzüne dokunmadan değiştirir. Eski çekirdekte false. */
-    fun yolDegistir(istek: String): Boolean = hazir && try {
-        yol(istek) == 0
+    /**
+     * Çalışan tünelin sunucusunu, VPN arayüzüne dokunmadan değiştirir. Eski çekirdekte false.
+     *
+     * Önce UDP soketi yenilenir: tıkanmış ya da engellenmiş bir soket sonraki yolları da boşa çıkarırdı. Yeni soket
+     * [koru] ile tünel dışına alınmadan sunucu değiştirilmez; yoksa el sıkışma tünelin kendisine girerdi.
+     */
+    fun yolDegistir(istek: String, koru: (Int) -> Boolean): Boolean = hazir && try {
+        yol("listen_port=0\n") == 0 &&
+            listOf(4, 6).map { soket(it) }.filter { it >= 0 }.let { s -> s.isNotEmpty() && s.all(koru) } &&
+            yol(istek) == 0
     } catch (_: UnsatisfiedLinkError) {
         false
     }

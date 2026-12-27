@@ -232,6 +232,9 @@ for _ in range(12):
         bagli = True
         break
 denetle("WARP bağlantısı", bagli)
+if not bagli:
+    cek("3-baglanamadi")
+    print("DNS:", ip("example.com"), "| yol:", sh("ip route get 162.159.192.1").strip()[:120], flush=True)
 if bagli and ISLEM:
     c = iz()
     denetle("sızıntı ölçeri VPN'i görüyor", re.search(r"warp=(on|plus)", c) is not None, c)

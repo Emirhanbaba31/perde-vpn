@@ -142,6 +142,19 @@ func suzgecYol(istek string) int32 {
 	return uygulandi
 }
 
+// suzgecSoket, çalışan tünelin UDP soketini verir (surum 4 ya da 6); VpnService.protect() için. Yoksa -1.
+//
+//export suzgecSoket
+func suzgecSoket(surum int32) int32 {
+	for h := range tunnelHandles {
+		if surum == 6 {
+			return awgGetSocketV6(h)
+		}
+		return awgGetSocketV4(h)
+	}
+	return -1
+}
+
 // suzgecYigin, bütün işlerin o an nerede beklediğini sistem kaydına yazar (takılan kapanış teşhisi).
 //
 //export suzgecYigin

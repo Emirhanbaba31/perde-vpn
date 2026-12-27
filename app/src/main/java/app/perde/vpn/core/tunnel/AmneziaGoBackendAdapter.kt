@@ -52,7 +52,7 @@ class AmneziaGoBackendAdapter(
         val tunnel = tunnelFor(name)
         val previous = lastConfig.takeIf { goBackend.getState(tunnel) == Tunnel.State.UP }
         val request = previous?.takeIf { tunnel.metered == isMetered }?.let { YerindeYol.istek(it, config) }
-        if (request != null && dumpIfStuck("route change") { NativeFilter.yolDegistir(request) }) {
+        if (request != null && dumpIfStuck("route change") { NativeFilter.yolDegistir(request, ::protectFd) }) {
             rememberConfig(config)
             return@withContext
         }
@@ -157,6 +157,8 @@ class AmneziaGoBackendAdapter(
         val svc = activeVpnService() ?: return null
         return runCatching { svc.isLockdownEnabled }.getOrNull()
     }
+
+    private fun protectFd(fd: Int): Boolean = runCatching { activeVpnService()?.protect(fd) }.getOrNull() == true
 
     fun protectSocket(socket: Socket): Boolean {
         val svc = activeVpnService() ?: return false
