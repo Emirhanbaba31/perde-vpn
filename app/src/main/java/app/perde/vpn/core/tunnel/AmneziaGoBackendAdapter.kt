@@ -1,11 +1,16 @@
 package app.perde.vpn.core.tunnel
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.amnezia.awg.backend.AbstractBackend
 import org.amnezia.awg.backend.GoBackend
 import org.amnezia.awg.backend.NoopTunnelActionHandler
@@ -21,6 +26,8 @@ class AmneziaGoBackendAdapter(
 
     private val goBackend = GoBackend(context.applicationContext, NoopTunnelActionHandler())
     private val tunnels = ConcurrentHashMap<String, SimpleTunnel>()
+    private val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+    private val ownPackage: String = context.packageName
 
     @Volatile
     private var stateChangeCallback: ((String, Boolean) -> Unit)? = null
@@ -44,26 +51,63 @@ class AmneziaGoBackendAdapter(
     override suspend fun setUp(name: String, config: Config, isMetered: Boolean) = withContext(Dispatchers.IO) {
         // AbstractBackend.setState(UP, newConfig) keeps the service alive but internally goes DOWN -> UP: the old
         // interface closes before the new one exists, so for about a second apps would leave with the real IP and
-        // without the ad filter. A sealed interface with the same routes covers that gap; Android replaces it
-        // in place when the new tunnel is established.
+        // without the ad filter. A sealed interface with the same routes covers that gap.
         val tunnel = tunnelFor(name)
         tunnel.metered = isMetered
-        val seal = if (goBackend.getState(tunnel) == Tunnel.State.UP) sealGap(config, isMetered) else null
-        try {
+        if (goBackend.getState(tunnel) != Tunnel.State.UP) {
             goBackend.setState(tunnel, Tunnel.State.UP, config)
-        } finally {
-            runCatching { seal?.close() }
+            return@withContext
         }
-        Unit
+        val oldInterfaces = vpnInterfaces()
+        val seal = sealGap(config, isMetered)
+        // Cancelling halfway would leave the seal without an owner and block all traffic.
+        withContext(NonCancellable) {
+            try {
+                if (seal != null) awaitHandover(oldInterfaces)
+                val sealInterfaces = vpnInterfaces()
+                goBackend.setState(tunnel, Tunnel.State.UP, config)
+                if (seal != null) awaitHandover(sealInterfaces)
+            } finally {
+                runCatching { seal?.close() }
+            }
+        }
     }
 
-    /** Nobody reads this interface, so traffic routed into it waits instead of leaking. */
+    @Suppress("DEPRECATION")
+    private fun vpnInterfaces(): Set<String> = runCatching {
+        connectivity.allNetworks
+            .filter { connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+            .mapNotNull { connectivity.getLinkProperties(it)?.interfaceName }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    /** Waits until Android routes apps through a new VPN interface and has dropped the [previous] ones. */
+    private suspend fun awaitHandover(previous: Set<String>) {
+        val done = withTimeoutOrNull(HANDOVER_TIMEOUT_MS) {
+            while (vpnInterfaces().let { it.isEmpty() || it.any(previous::contains) }) delay(10)
+            true
+        }
+        if (done == null) Log.w("Kadife", "VPN handover not confirmed")
+    }
+
+    /**
+     * Nobody reads this interface, so traffic routed into it waits instead of leaking.
+     *
+     * Its app list must differ from the tunnel's: with equal lists Android updates the VPN network in place, removing
+     * the old interface first and then adding routes one by one, and connections opened meanwhile leave outside the
+     * VPN. With different lists it builds a second network and drops the old one only once that is ready. The only
+     * difference is this app itself, which stays outside for the fraction of a second the seal exists.
+     */
     private fun sealGap(config: Config, isMetered: Boolean): ParcelFileDescriptor? = runCatching {
         val iface = config.`interface`
         val builder = activeVpnService()?.builder ?: return@runCatching null
         builder.setSession("Kadife")
-        iface.excludedApplications.forEach { builder.addDisallowedApplication(it) }
-        iface.includedApplications.forEach { builder.addAllowedApplication(it) }
+        val included = iface.includedApplications - ownPackage
+        if (iface.includedApplications.isEmpty()) {
+            (iface.excludedApplications + ownPackage).forEach { builder.addDisallowedApplication(it) }
+        } else {
+            included.ifEmpty { iface.includedApplications }.forEach { builder.addAllowedApplication(it) }
+        }
         iface.addresses.forEach { builder.addAddress(it.address, it.mask) }
         iface.dnsServers.forEach { builder.addDnsServer(it) }
         config.peers.flatMap { it.allowedIps }.forEach { builder.addRoute(it.address, it.mask) }
@@ -138,5 +182,9 @@ class AmneziaGoBackendAdapter(
                 null
             }
         }.getOrNull()
+    }
+
+    private companion object {
+        const val HANDOVER_TIMEOUT_MS = 2_000L
     }
 }
