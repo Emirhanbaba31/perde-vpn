@@ -93,14 +93,24 @@ def bul(yazi, a=None):
     return None
 
 
-IZ = r"printf 'GET /cdn-cgi/trace HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n' | toybox nc -w 2 1.1.1.1 80 2>/dev/null | grep -a ^warp="
+# nc, girdi bitince yanıtı beklemeden kapanıyor; girdi bir saniye açık tutulur.
+IZ = r"(printf 'GET /cdn-cgi/trace HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n'; sleep 1) | toybox nc -w 3 1.1.1.1 80 2>/dev/null | grep -a ^warp="
+
+
+def iz():
+    """Tek bağlantının WARP durumu; yavaş emülatörde birkaç kez dener."""
+    for _ in range(5):
+        c = sh(IZ).strip()
+        if "warp=" in c:
+            return c
+    return ""
 
 
 def yol_izle():
     """Rota değişirken art arda gerçek bağlantı açar; Cloudflare her birinin WARP'tan gelip gelmediğini söyler."""
     sh("rm -f /data/local/tmp/dur")
     dongu = f"while [ ! -f /data/local/tmp/dur ]; do {IZ}; sleep 0.05; done"
-    return [subprocess.Popen(["adb", "shell", dongu], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(4)]
+    return [subprocess.Popen(["adb", "shell", dongu], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(8)]
 
 
 def yol_denetle(isler):
@@ -170,7 +180,7 @@ denetle("boşta 10 sn'de en çok 5 kare", 0 <= bos <= 5, f"{bos} kare")
 yazi_var("açılış", "veya aşağı çek")
 
 if ISLEM:
-    c = sh(IZ).strip()
+    c = iz()
     denetle("sızıntı ölçeri açık trafiği yakalıyor", "warp=off" in c, c)
 dokun("veya aşağı çek", 0.5)
 cek("2-baglaniyor")
@@ -182,7 +192,7 @@ for _ in range(12):
         break
 denetle("WARP bağlantısı", bagli)
 if bagli and ISLEM:
-    c = sh(IZ).strip()
+    c = iz()
     denetle("sızıntı ölçeri VPN'i görüyor", re.search(r"warp=(on|plus)", c) is not None, c)
 if bagli:
     # Listeler tünelden iner.

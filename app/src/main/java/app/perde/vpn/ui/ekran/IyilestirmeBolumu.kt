@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -28,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.perde.vpn.core.network.AgOlcumu
@@ -162,14 +162,18 @@ private fun Sonuc(vm: PerdeViewModel, d: Iyilestirme, bagli: Boolean, context: C
             Modifier.padding(top = 6.dp).semantics(mergeDescendants = true) {
                 contentDescription = if (once != null) "Gecikme ${once.medianMs} milisaniyeden ${sonra.medianMs} milisaniyeye indi" else "Gecikme ${sonra.medianMs} milisaniye"
             },
-            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (once != null) {
-                Text("${once.medianMs}", style = buyuk.copy(fontSize = 34.sp), color = KadifeRenk.dim)
+                Text(
+                    "${once.medianMs}",
+                    style = buyuk.copy(fontSize = 34.sp, textDecoration = TextDecoration.LineThrough),
+                    color = KadifeRenk.dim,
+                    modifier = Modifier.alignByBaseline(),
+                )
             }
-            Text("${sonra.medianMs}", style = buyuk, color = KadifeRenk.ink)
-            Text("ms", style = KadifeYazi.govde, color = KadifeRenk.dim, modifier = Modifier.padding(bottom = 10.dp))
+            Text("${sonra.medianMs}", style = buyuk, color = KadifeRenk.ink, modifier = Modifier.alignByBaseline())
+            Text("ms", style = KadifeYazi.govde, color = KadifeRenk.dim, modifier = Modifier.alignByBaseline())
         }
         Aciklama(if (once != null) "Oynama ${once.jitterMs} ms'den ${sonra.jitterMs} ms'ye geçti." else "Oynama ${sonra.jitterMs} ms")
     }
