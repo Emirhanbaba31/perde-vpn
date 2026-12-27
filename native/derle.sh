@@ -31,7 +31,7 @@ cp "$KOK/yama/kapanis_test.go" "$A/device/"; cp "$KOK/yama/gonderim_test.go" "$A
 if [ "$ABI" = test ]; then
   sudo ip link add kadife0 type dummy 2>/dev/null || true
   sudo ip addr replace 10.99.0.1/24 dev kadife0; sudo ip link set kadife0 up
-  sudo tc qdisc replace dev kadife0 root netem delay 120s limit 1000000
+  sudo tc qdisc replace dev kadife0 root tbf rate 1kbit burst 1600 limit 100000000  # netem paketi soketten ayırır, tampon dolmaz
   export KADIFE_TIKALI_UC=10.99.0.2:9
 fi
 yakala() { # paket, test, beklenen yazı: yamasız kodda test bu yazıyla kalmalı
