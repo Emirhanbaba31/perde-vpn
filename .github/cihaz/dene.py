@@ -5,7 +5,8 @@ from pathlib import Path
 PKT = "app.perde.vpn"
 # "ekran" ve "islem" ayrı emülatörlerde aynı anda koşar; verilmezse hepsi sırayla.
 BOLUM = sys.argv[2] if len(sys.argv) > 2 else "hepsi"
-EKRAN, ISLEM, DONGU = BOLUM in ("ekran", "hepsi"), BOLUM in ("islem", "hepsi"), BOLUM == "dongu"
+EKRAN, ISLEM = BOLUM in ("ekran", "hepsi"), BOLUM in ("islem", "hepsi")
+DONGU, YUK = BOLUM == "dongu", BOLUM == "yuk"
 CIKTI = Path("goruntuler"); CIKTI.mkdir(exist_ok=True)
 hatalar = []
 
@@ -273,24 +274,36 @@ for i, (ekran, metin) in enumerate(EKRANLAR if EKRAN else ()):
         time.sleep(1.5)
 
 SONUCLAR = ("Daha iyi", "Zaten en iyi yolda", "Ölçüldü")
-if ISLEM and dokun("Bağlantı", 2.5):
+
+
+def iyilestir(etiket):
     dinlen()
     dugme = next((x for x in ("Wi-Fi'yi iyileştir", "Bağlantıyı iyileştir") if bul(x)), "Wi-Fi'yi iyileştir")
-    if dokun(dugme, 1.5):
-        if bagli:
-            yol = yol_izle()
-        cek("5-3-iyilestirme-suruyor")
-        bas, sonuc = time.time(), None
-        while time.time() - bas < 150 and not sonuc:
-            a = agac()
-            sonuc = next((x for x in SONUCLAR + ("Durduruldu", "Ölçülemedi") if a is not None and bul(x, a)), None)
-        denetle("iyileştirme sonuç verdi", sonuc in SONUCLAR, f"{sonuc}, {time.time() - bas:.0f} sn")
-        cek("5-3-iyilestirme-sonuc")
-        if bagli:
-            yol_denetle(yol)
-            denetle("iyileştirme tüneli düşürmedi", "tun0" in sh("ip addr show tun0"))
-            a = ip("googleads.g.doubleclick.net")
-            denetle("iyileştirmeden sonra süzgeç çalışıyor", a in ("0.0.0.0", "127.0.0.1", "::"), a)
+    if not dokun(dugme, 1.5):
+        return False
+    yol = yol_izle() if bagli else None
+    cek(f"5-3-iyilestirme-suruyor{etiket}")
+    # Önceki turun sonucu ekranda kalmış olabilir; önce işin başladığı görülür.
+    bas, sonuc = time.time(), None
+    while time.time() - bas < 110 and not sonuc:
+        a = agac()
+        if a is None or bul("Durdur", a):
+            continue
+        sonuc = next((x for x in SONUCLAR + ("Durduruldu", "Ölçülemedi") if bul(x, a)), None)
+    denetle(f"iyileştirme sonuç verdi{etiket}", sonuc in SONUCLAR, f"{sonuc}, {time.time() - bas:.0f} sn")
+    cek(f"5-3-iyilestirme-sonuc{etiket}")
+    if bagli:
+        yol_denetle(yol)
+        denetle("iyileştirme tüneli düşürmedi", "tun0" in sh("ip addr show tun0"))
+        a = ip("googleads.g.doubleclick.net")
+        denetle("iyileştirmeden sonra süzgeç çalışıyor", a in ("0.0.0.0", "127.0.0.1", "::"), a)
+    return sonuc in SONUCLAR
+
+
+if (ISLEM or YUK) and dokun("Bağlantı", 2.5):
+    for t in range(4 if YUK else 1):
+        if not iyilestir(f"-{t + 1}" if YUK else ""):
+            break
     sh("input keyevent BACK")
     time.sleep(1.5)
 
@@ -317,6 +330,9 @@ if bagli:
     cek("8-kesildi")
 
 gunluk = adb("logcat", "-d", "-v", "time", zaman=60)
+denetle("çekirdek takılmadı", " is stuck" not in gunluk)
+for satir in [x for x in gunluk.splitlines() if "SuzgecYigin" in x or "i/o timeout" in x][:400]:
+    print("YIGIN", satir[:200])
 with gzip.open(CIKTI / "logcat.txt.gz", "wt", encoding="utf-8") as f:
     f.write(gunluk)
 for satir in gunluk.splitlines():

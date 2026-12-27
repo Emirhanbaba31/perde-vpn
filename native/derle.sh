@@ -18,29 +18,43 @@ mkdir -p "$K/suzgec"; cp "$KOK"/suzgec/*.go "$K/suzgec/"; cp "$KOK"/kopru/* "$K/
 grep -q 'suzCihaz{tunnel}' "$K/vpn/vpn.go" || sed -i 's/device\.NewDevice(tunnel,/device.NewDevice(suzCihaz{tunnel},/' "$K/vpn/vpn.go"
 grep -q 'suzCihaz{tunnel}' "$K/vpn/vpn.go"
 cd "$K"
-# Kapanış yaması: soketler ağ kilidinden önce kapatılır. Gönderimi takılan bir iş kilidi tutar ve ancak soket
-# kapanınca uyanır; asıl sırada ikisi birbirini sonsuza dek bekler, ekran "bağlı" kalır.
+# Çekirdek yamaları (native/yama'daki testler ikisini de yamasız kodda yakalar):
+#  1. Gönderim en çok 2 sn bekler. Tampon doluyken asıl kod süresiz bekler; rota değişimi göndericiyi hiç durduramaz.
+#  2. Kapanışta soketler ağ kilidinden önce kapatılır. Bekleyen gönderim kilidi tutar ve ancak soket kapanınca uyanır.
 A=$IS/awg-go
 if [ ! -d "$A" ]; then
   go mod download github.com/amnezia-vpn/amneziawg-go
   cp -r "$(go list -m -f '{{.Dir}}' github.com/amnezia-vpn/amneziawg-go)" "$A.yeni"; chmod -R u+w "$A.yeni"; mv "$A.yeni" "$A"
 fi
-rm -f "$A"/device/*_test.go  # indirilen kopyadaki eski testler derlenmiyor
-cp "$KOK/yama/kapanis_test.go" "$A/device/"
+rm -f "$A"/device/*_test.go "$A"/conn/*_test.go  # indirilen kopyadaki eski testler derlenmiyor
+cp "$KOK/yama/kapanis_test.go" "$A/device/"; cp "$KOK/yama/gonderim_test.go" "$A/conn/"
+if [ "$ABI" = test ]; then
+  sudo ip link add kadife0 type dummy 2>/dev/null || true
+  sudo ip addr replace 10.99.0.1/24 dev kadife0; sudo ip link set kadife0 up
+  sudo tc qdisc replace dev kadife0 root netem delay 120s limit 1000000
+  export KADIFE_TIKALI_UC=10.99.0.2:9
+fi
+yakala() { # paket, test, beklenen yazı: yamasız kodda test bu yazıyla kalmalı
+  if (cd "$A" && go test "./$1" -run "$2" -count=1 > "$IS/yamasiz.txt" 2>&1) || ! grep -q "$3" "$IS/yamasiz.txt"; then
+    cat "$IS/yamasiz.txt"; echo "Test yamasiz cekirdekte hatayi yakalamadi: $2"; exit 1
+  fi
+  echo "yamasiz cekirdek: $(grep -o "$3.*" "$IS/yamasiz.txt" | head -1) (beklenen)"
+}
 if ! grep -q 'kadife: once soket' "$A/device/device.go"; then
   if [ "$ABI" = test ]; then
-    if (cd "$A" && go test ./device -run TestGonderimTakiliykenKapanir -count=1 > "$IS/yamasiz.txt" 2>&1); then
-      echo "Test yamasiz cekirdekte de geciyor; hatayi yakalamiyor."; exit 1
-    fi
-    grep -q 'KAPANIS TAKILDI' "$IS/yamasiz.txt" || { cat "$IS/yamasiz.txt"; exit 1; }
-    echo "yamasiz cekirdek: KAPANIS TAKILDI (beklenen)"
+    yakala device TestGonderimTakiliykenKapanir 'KAPANIS TAKILDI'
+    yakala conn TestTikaliAgdaGonderimDoner 'GONDERIM TAKILDI'
   fi
   sed -i '/^func (device \*Device) BindClose() error {$/a\	// kadife: once soket\n\tif b := device.net.bind; b != nil {\n\t\tb.Close()\n\t}' "$A/device/device.go"
-  grep -q 'kadife: once soket' "$A/device/device.go"
+  sed -i '/^func (s \*StdNetBind) send(conn \*net.UDPConn/a\	// kadife: gonderim suresi\n\t_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))' "$A/conn/bind_std.go"
+  sed -i '0,/^\t"syscall"$/s//\t"syscall"\n\t"time"/' "$A/conn/bind_std.go"
+  grep -q 'kadife: once soket' "$A/device/device.go"; grep -q 'kadife: gonderim suresi' "$A/conn/bind_std.go"
 fi
 go mod edit -replace "github.com/amnezia-vpn/amneziawg-go=$A"
 if [ "$ABI" = test ]; then
-  (cd "$A" && go test ./device -race -run TestGonderimTakiliykenKapanir -count=20 && echo "yamali cekirdek: 20 kapanis tamam")
+  (cd "$A" && go test ./device -race -run TestGonderimTakiliykenKapanir -count=20)
+  (cd "$A" && go test ./conn -race -run TestTikaliAgdaGonderimDoner -count=1 -v | grep -E '^(---|ok|FAIL)'; exit "${PIPESTATUS[0]}")
+  echo "yamali cekirdek: iki test de tamam"
   go vet ./suzgec
   go test ./suzgec -race -count=1
   go test ./suzgec -run '^$' -bench . -benchtime 0.3s

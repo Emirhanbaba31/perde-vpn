@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import app.perde.vpn.core.filter.NativeFilter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +52,7 @@ class AmneziaGoBackendAdapter(
         val tunnel = tunnelFor(name)
         val previous = lastConfig.takeIf { goBackend.getState(tunnel) == Tunnel.State.UP }
         val request = previous?.takeIf { tunnel.metered == isMetered }?.let { YerindeYol.istek(it, config) }
-        if (request != null && NativeFilter.yolDegistir(request)) {
+        if (request != null && dumpIfStuck("route change") { NativeFilter.yolDegistir(request) }) {
             rememberConfig(config)
             return@withContext
         }
@@ -69,6 +70,20 @@ class AmneziaGoBackendAdapter(
             runCatching { seal?.close() }
         }
         Unit
+    }
+
+    /** The core has no timeouts of its own; if a call hangs, logcat shows what every goroutine is waiting for. */
+    private suspend fun <T> dumpIfStuck(what: String, call: () -> T): T = coroutineScope {
+        val watchdog = launch(Dispatchers.Default) {
+            delay(STUCK_CALL_MS)
+            Log.e("Kadife", "Tunnel $what is stuck")
+            NativeFilter.yiginYaz()
+        }
+        try {
+            call()
+        } finally {
+            watchdog.cancel()
+        }
     }
 
     /** Keeps the library's own copy current: it is what a failed swap rolls back to. */
@@ -97,16 +112,7 @@ class AmneziaGoBackendAdapter(
     override suspend fun setDown(name: String) = withContext(Dispatchers.IO) {
         val tunnel = tunnelFor(name)
         if (goBackend.getState(tunnel) != Tunnel.State.DOWN) {
-            val watchdog = launch(Dispatchers.Default) {
-                delay(STUCK_SHUTDOWN_MS)
-                Log.e("Kadife", "Tunnel shutdown is stuck")
-                NativeFilter.yiginYaz()
-            }
-            try {
-                goBackend.setState(tunnel, Tunnel.State.DOWN, null)
-            } finally {
-                watchdog.cancel()
-            }
+            dumpIfStuck("shutdown") { goBackend.setState(tunnel, Tunnel.State.DOWN, null) }
         }
         Unit
     }
@@ -172,6 +178,6 @@ class AmneziaGoBackendAdapter(
     }
 
     private companion object {
-        const val STUCK_SHUTDOWN_MS = 4_000L
+        const val STUCK_CALL_MS = 5_000L
     }
 }
