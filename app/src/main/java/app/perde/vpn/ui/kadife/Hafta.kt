@@ -1,14 +1,20 @@
 package app.perde.vpn.ui.kadife
 
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,21 +26,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** [oran] null ise o gün için kayıt yok; yalnız dikiş izi çizilir. */
 data class HaftaSeridi(val etiket: String, val anlatim: String, val oran: Float?)
@@ -64,10 +73,8 @@ private fun Serit(g: HaftaSeridi, sira: Int, secili: Boolean, onSec: () -> Unit,
         }
     }
     val sure = if (az) 1 else 260
-    val koyu by animateColorAsState(if (secili) KadifeRenk.hitKoyu else Color(0xFF4A423A), tween(sure), label = "atki")
-    val acik by animateColorAsState(if (secili) KadifeRenk.hit else KadifeRenk.yarisIp, tween(sure), label = "cozgu")
+    val renk by animateFloatAsState(if (secili) 1f else 0f, tween(sure), label = "renk")
     val yazi by animateColorAsState(if (secili) KadifeRenk.ink else KadifeRenk.dim, tween(sure), label = "gun")
-    val yol = remember { Path() }
 
     Column(
         modifier
@@ -82,16 +89,25 @@ private fun Serit(g: HaftaSeridi, sira: Int, secili: Boolean, onSec: () -> Unit,
             .semantics(mergeDescendants = true) { contentDescription = g.anlatim },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.fillMaxWidth().height(128.dp).padding(horizontal = 5.dp)) {
-            val taban = size.height - 1.dp.toPx()
-            if (g.oran == null) {
-                dikisIzi(taban)
-            } else {
-                // Sıfır olmayan en küçük gün de görünsün.
-                val h = if (hedef == 0f) 2.dp.toPx() else 8.dp.toPx() + (taban - 8.dp.toPx()) * boy.value.coerceAtLeast(0f)
-                dokuma(yol, taban, h.coerceAtMost(taban), koyu, acik)
-            }
-        }
+        Spacer(
+            Modifier.fillMaxWidth().height(128.dp).padding(horizontal = 5.dp).drawWithCache {
+                val w = size.width.toInt().coerceAtLeast(1)
+                val tabanPx = size.height - 1.dp.toPx()
+                val sade = seritDoku(w, tabanPx.toInt().coerceAtLeast(1), density, Color(0xFF4A423A), KadifeRenk.yarisIp)
+                val renkli = seritDoku(w, tabanPx.toInt().coerceAtLeast(1), density, KadifeRenk.hitKoyu, KadifeRenk.hit)
+                onDrawBehind {
+                    if (g.oran == null) {
+                        dikisIzi(tabanPx)
+                    } else {
+                        // Sıfır olmayan en küçük gün de görünsün.
+                        val enAz = 8.dp.toPx()
+                        val h = if (hedef == 0f) 2.dp.toPx() else enAz + (tabanPx - enAz) * boy.value.coerceAtLeast(0f)
+                        if (renk < 1f) dokuma(sade, tabanPx, h, 1f)
+                        if (renk > 0f) dokuma(renkli, tabanPx, h, renk)
+                    }
+                }
+            },
+        )
         Text(
             g.etiket,
             style = KadifeYazi.kucuk,
@@ -112,49 +128,64 @@ private fun DrawScope.dikisIzi(taban: Float) {
     )
 }
 
-private fun DrawScope.dokuma(yol: Path, taban: Float, h: Float, koyu: Color, acik: Color) {
-    val w = size.width
-    val tepe = taban - h
-    val dis = minOf(3.dp.toPx(), h * 0.5f)
-    yol.reset()
-    yol.moveTo(0f, taban)
-    yol.lineTo(0f, tepe + dis)
+/**
+ * Tam boy bir şerit, üst kenarı zikzak. Bir kez yazılımla dokunur, sonra yalnız resim olarak basılır: her karede
+ * yüzlerce ilmek ve kesme yolu çizmek Android 14 emülatörünün ekran kartı sürücüsünü çökertiyordu.
+ */
+private fun seritDoku(w: Int, h: Int, yogunluk: Float, koyu: Color, acik: Color): ImageBitmap {
+    val bmp = createBitmap(w, h)
+    val c = Canvas(bmp)
+    val boya = Paint(Paint.ANTI_ALIAS_FLAG)
+    val dis = 3f * yogunluk
     val n = 5
-    for (k in 0 until n) {
-        yol.lineTo(w * (k + 0.5f) / n, tepe)
-        yol.lineTo(w * (k + 1f) / n, tepe + dis)
-    }
-    yol.lineTo(w, taban)
-    yol.close()
-    clipPath(yol) {
-        drawRect(koyu, Offset(0f, tepe), Size(w, h))
-        // Bez ayağı: her sırada çözgü bir sütun kayar.
-        val sutun = w / 6f
-        val satir = 4.dp.toPx()
-        var y = taban - satir
-        var r = 0
-        while (y > tepe - satir) {
-            var x = if (r % 2 == 0) 0f else sutun
-            while (x < w) {
-                drawRect(acik, Offset(x + sutun * 0.08f, y + satir * 0.12f), Size(sutun * 0.84f, satir * 0.72f))
-                x += sutun * 2f
+    c.clipPath(
+        Path().apply {
+            moveTo(0f, h.toFloat())
+            lineTo(0f, dis)
+            for (k in 0 until n) {
+                lineTo(w * (k + 0.5f) / n, 0f)
+                lineTo(w * (k + 1f) / n, dis)
             }
-            y -= satir
-            r++
+            lineTo(w.toFloat(), h.toFloat())
+            close()
+        },
+    )
+    c.drawColor(koyu.toArgb())
+    // Bez ayağı: her sırada çözgü bir sütun kayar.
+    boya.color = acik.toArgb()
+    val sutun = w / 6f
+    val satir = 4f * yogunluk
+    var y = 0f
+    var sira = 0
+    while (y < h) {
+        var x = if (sira % 2 == 0) 0f else sutun
+        while (x < w) {
+            c.drawRect(x + sutun * 0.08f, y + satir * 0.12f, x + sutun * 0.92f, y + satir * 0.84f, boya)
+            x += sutun * 2f
         }
-        // Şerit yuvarlak dursun: kenarlar gölgede, ortası ışıkta.
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color(0x99000000), 0.35f to Color(0x14FFFFFF), 0.6f to Color.Transparent, 1f to Color(0xB3000000),
-            ),
-            Offset(0f, tepe),
-            Size(w, h),
-        )
+        y += satir
+        sira++
     }
-    if (h > 14.dp.toPx()) {
-        drawLine(
-            Color(0x66000000), Offset(w * 0.5f, tepe + dis * 2), Offset(w * 0.5f, taban),
-            Stroke.HairlineWidth, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
-        )
-    }
+    // Şerit yuvarlak dursun: kenarlar gölgede, ortası ışıkta.
+    boya.shader = LinearGradient(
+        0f, 0f, w.toFloat(), 0f,
+        intArrayOf(0x99000000.toInt(), 0x14FFFFFF, 0x00000000, 0xB3000000.toInt()),
+        floatArrayOf(0f, 0.35f, 0.6f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), boya)
+    return bmp.asImageBitmap()
+}
+
+/** Şeridin üst [h] pikselini tabana oturtur; uzayan şerit aşağıdan yukarı çekilmiş gibi görünür. */
+private fun DrawScope.dokuma(doku: ImageBitmap, taban: Float, h: Float, alfa: Float) {
+    val boy = h.roundToInt().coerceIn(1, doku.height)
+    drawImage(
+        doku,
+        srcOffset = IntOffset.Zero,
+        srcSize = IntSize(doku.width, boy),
+        dstOffset = IntOffset(0, taban.roundToInt() - boy),
+        dstSize = IntSize(doku.width, boy),
+        alpha = alfa,
+    )
 }

@@ -211,6 +211,11 @@ if DONGU:
         sh(kurdele)
         if not bekle("Received handshake response", el, 25):
             print("tur", tur, "bağlanamadı", flush=True)
+            cek("9-baglanamadi")
+            son = [x for x in adb("logcat", "-d", "-v", "time").splitlines()
+                   if re.search(r"Tun/perde0|AbstractBackend|No new touched window|ANR in|EVENT_NETWORK_INFO", x) and "UAPI" not in x and "worker" not in x]
+            for satir in son[-45:]:
+                print("TUNEL", satir[6:170])
             break
         tur += 1
         adb("shell", "for i in 1 2 3 4 5 6; do ping -c1 -W1 d$i.doubleclick.net & ping -c1 -W1 w$i.wikipedia.org & done >/dev/null 2>&1; sleep 0.4")
