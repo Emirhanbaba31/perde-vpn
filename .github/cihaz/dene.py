@@ -63,6 +63,14 @@ def agac():
         sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml", 90)
         try:
             a = ET.fromstring(ham("cat", "/sdcard/u.xml", zaman=30))
+            # Emülatörün kendi uygulaması donunca uyarısı ekranı kapatır; "Wait" ile geçilir.
+            uyari = next((n for n in a.iter("node") if n.get("resource-id") == "android:id/aerr_wait"), None)
+            if uyari is not None:
+                x1, y1, x2, y2 = map(int, re.findall(r"\d+", uyari.get("bounds")))
+                print("EMÜLATÖR UYARISI kapatıldı", flush=True)
+                sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+                time.sleep(2)
+                continue
             if any(n.get("package") == PKT and (n.get("text") or n.get("content-desc")) for n in a.iter("node")):
                 return a
         except ET.ParseError:
@@ -85,24 +93,27 @@ def bul(yazi, a=None):
     return None
 
 
+IZ = r"printf 'GET /cdn-cgi/trace HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n' | toybox nc -w 2 1.1.1.1 80 2>/dev/null | grep -a ^warp="
+
+
 def yol_izle():
-    """Rota değişirken bir uygulamanın trafiğinin hangi arayüzden çıkacağını sürekli sorar."""
+    """Rota değişirken art arda gerçek bağlantı açar; Cloudflare her birinin WARP'tan gelip gelmediğini söyler."""
     sh("rm -f /data/local/tmp/dur")
-    return subprocess.Popen(["adb", "shell", "while [ ! -f /data/local/tmp/dur ]; do ip route get 8.8.8.8 uid 2000 2>&1 | head -n 1; sleep 0.05; done"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    dongu = f"while [ ! -f /data/local/tmp/dur ]; do {IZ}; sleep 0.05; done"
+    return [subprocess.Popen(["adb", "shell", dongu], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(4)]
 
 
-def yol_denetle(p):
+def yol_denetle(isler):
     sh("touch /data/local/tmp/dur")
-    try:
-        satirlar = p.communicate(timeout=20)[0].decode("utf-8", "replace").splitlines()
-    except subprocess.TimeoutExpired:
-        p.kill()
-        satirlar = p.communicate()[0].decode("utf-8", "replace").splitlines()
-    tunelde = [s for s in satirlar if " dev tun" in s]
-    disari = [s for s in satirlar if " dev " in s and " dev tun" not in s]
-    denetle("rota değişirken sızıntı yok", len(tunelde) >= 20 and not disari,
-            f"{len(tunelde)} tünelde, {len(disari)} dışarıda {disari[:1] or satirlar[:1]}")
+    metin = ""
+    for p in isler:
+        try:
+            metin += p.communicate(timeout=20)[0].decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            metin += p.communicate()[0].decode("utf-8", "replace")
+    acik, kapali = len(re.findall(r"warp=(?:on|plus)", metin)), metin.count("warp=off")
+    denetle("rota değişirken sızıntı yok", acik >= 20 and kapali == 0, f"{acik} bağlantı WARP'tan, {kapali} dışarıdan")
 
 
 def yazi_var(ad, yazi):
@@ -158,6 +169,9 @@ bos = kareler() - k0
 denetle("boşta 10 sn'de en çok 5 kare", 0 <= bos <= 5, f"{bos} kare")
 yazi_var("açılış", "veya aşağı çek")
 
+if ISLEM:
+    c = sh(IZ).strip()
+    denetle("sızıntı ölçeri açık trafiği yakalıyor", "warp=off" in c, c)
 dokun("veya aşağı çek", 0.5)
 cek("2-baglaniyor")
 bagli = False
@@ -167,6 +181,9 @@ for _ in range(12):
         bagli = True
         break
 denetle("WARP bağlantısı", bagli)
+if bagli and ISLEM:
+    c = sh(IZ).strip()
+    denetle("sızıntı ölçeri VPN'i görüyor", re.search(r"warp=(on|plus)", c) is not None, c)
 if bagli:
     # Listeler tünelden iner.
     for _ in range(12):
