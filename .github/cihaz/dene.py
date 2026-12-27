@@ -327,7 +327,13 @@ cek("7-bildirim")
 sh("cmd statusbar collapse")
 time.sleep(1)
 if bagli:
-    dokun("Bağlantıyı kes", 3)
+    # Donan sistem arayüzü dokunuşu yutabilir; kapatma isteği hiç başlamadıysa bir kez daha dokunulur.
+    # İstek başlayıp bitmediyse bu gerçek bir takılmadır ve aşağıda yakalanır.
+    for deneme in range(3):
+        dokun("Bağlantıyı kes", 5)
+        if "Bringing tunnel perde0 DOWN" in adb("logcat", "-d", "-s", "AmneziaWG/AbstractBackend:I"):
+            break
+        print("EMÜLATÖR dokunuşu uygulamaya ulaştırmadı", flush=True)
     dinlen()
     yazi_var("bağlantı kesildi", "veya aşağı çek")
     cek("8-kesildi")
@@ -342,6 +348,10 @@ for satir in gunluk.splitlines():
     if re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal|RuntimeShader|SkSL", satir):
         print(satir)
 denetle("gölgelendirici hatasız", not re.search(r"RuntimeShader.*(rror|xception)|SkSL.*rror", gunluk))
-denetle("çökme yok", not re.search(r"FATAL EXCEPTION|ANR in app\.perde|Fatal signal", gunluk))
+cokmeler = [m for m in re.findall(r"FATAL EXCEPTION.*\n.*Process: (\S+?),", gunluk)]
+if cokmeler:
+    print("çöken uygulamalar:", cokmeler, flush=True)
+yerel = re.search(r"Fatal signal[^\n]*(?:perde|\(e\.perde)", gunluk)
+denetle("çökme yok", PKT not in cokmeler and not yerel and f"ANR in {PKT}" not in gunluk)
 print("\nSONUÇ:", "hepsi geçti" if not hatalar else hatalar)
 sys.exit(1 if hatalar else 0)
