@@ -25,6 +25,7 @@ if [ ! -d "$A" ]; then
   go mod download github.com/amnezia-vpn/amneziawg-go
   cp -r "$(go list -m -f '{{.Dir}}' github.com/amnezia-vpn/amneziawg-go)" "$A.yeni"; chmod -R u+w "$A.yeni"; mv "$A.yeni" "$A"
 fi
+rm -f "$A"/device/*_test.go  # indirilen kopyadaki eski testler derlenmiyor
 cp "$KOK/yama/kapanis_test.go" "$A/device/"
 if ! grep -q 'kadife: once soket' "$A/device/device.go"; then
   if [ "$ABI" = test ]; then
