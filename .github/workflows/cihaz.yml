@@ -9,13 +9,14 @@ jobs:
     uses: ./.github/workflows/native.yml
   dene:
     needs: cekirdek
-    concurrency: cihaz-${{ github.ref }}-${{ matrix.api }}
+    concurrency: cihaz-${{ github.ref }}-${{ matrix.api }}-${{ matrix.bolum }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         api: [34, 30]
+        bolum: [ekran, islem]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -35,7 +36,7 @@ jobs:
           profile: pixel_6
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 .github/cihaz/dene.py app/build/outputs/apk/debug/app-universal-debug.apk
+          script: python3 .github/cihaz/dene.py app/build/outputs/apk/debug/app-universal-debug.apk ${{ matrix.bolum }}
       - name: Shrink screenshots
         if: always()
         run: |
@@ -55,10 +56,10 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kucuk-${{ matrix.api }}
+          name: kucuk-${{ matrix.api }}-${{ matrix.bolum }}
           path: kucuk
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: goruntuler-${{ matrix.api }}
+          name: goruntuler-${{ matrix.api }}-${{ matrix.bolum }}
           path: goruntuler

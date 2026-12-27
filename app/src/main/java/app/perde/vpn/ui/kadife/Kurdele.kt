@@ -129,7 +129,7 @@ fun Kurdele(
                     abs(anim.velPx) > 0.1f ||
                     (!azHareket && (anim.nowSec - anim.flipStartSec) < 1.3)
                 if (sonCizimNs != 0L && !hareketli) {
-                    if (azHareket || (anim.dinlenme.durdu && anim.amp < 0.01f)) {
+                    if (azHareket || (anim.dinlenme.durdu && anim.amp < 0.02f)) {
                         anim.uyanSinyal.receive()
                         sonCizimNs = 0L
                     } else {
@@ -138,7 +138,7 @@ fun Kurdele(
                 }
                 withFrameNanos { simdiNs ->
                     // Dinlenirken saat de durur; uyanınca dönüş animasyonu atlanmasın.
-                    val dt = if (sonCizimNs == 0L) 0.016 else ((simdiNs - sonCizimNs) * 1e-9).coerceIn(0.0, 0.1)
+                    val dt = if (sonCizimNs == 0L) 0.016 else ((simdiNs - sonCizimNs) * 1e-9).coerceIn(0.0, 0.5)
                     anim.nowSec += dt
                     anim.dinlenme.adim(dt.toFloat(), hareketli || sonCizimNs == 0L)
                     val targetAmp = if (azHareket) 0f else 0.35f * anim.dinlenme.hiz

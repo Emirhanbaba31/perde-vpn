@@ -49,6 +49,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 private const val MAX_HITS = 10
+private const val MAX_ADIM_SN = 0.12f
 private const val HIT_LIFETIME = 1.75f
 private const val IDLE_INTERVAL_NS = 50_000_000L // 20 fps when settled
 private const val MAX_SHADER_PX_PER_DP = 1.5f
@@ -220,10 +221,11 @@ class KumasState {
         get() = !mesgulMu() && (reduced > 0.5f || dinlenme.durdu)
 
     internal fun adim(dtHam: Float, azHareket: Boolean) {
-        val dt = dtHam.coerceIn(0f, 0.05f)
+        // Yavaş cihazda da saat gerçek süreyle yürüsün; yoksa sahne geç oturur ve geç dinlenir.
+        val dt = dtHam.coerceIn(0f, MAX_ADIM_SN)
         val r = if (azHareket) 1f else 0f
         reduced = r
-        dinlenme.adim(dt, akisMesgul())
+        dinlenme.adim(dtHam.coerceIn(0f, 0.5f), akisMesgul())
         uyan = false
         akisUyan = false
 
@@ -311,7 +313,7 @@ fun Kumas(
                 }
                 withFrameNanos { simdiNs ->
                     val gecenNs = if (sonCizimNs == 0L) 16_000_000L else (simdiNs - sonCizimNs)
-                    val dt = (gecenNs * 1e-9f).coerceIn(0.001f, 0.05f)
+                    val dt = (gecenNs * 1e-9f).coerceAtLeast(0.001f)
                     state.adim(dt, etkinAzHareket)
                     sonCizimNs = simdiNs
                 }

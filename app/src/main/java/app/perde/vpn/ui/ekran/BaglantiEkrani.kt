@@ -105,7 +105,7 @@ fun BaglantiEkrani(vm: PerdeViewModel, tunel: TunnelUiState, ayar: AppSettings, 
             Aciklama(if (!bagli) "Bağlanınca ölçülür." else tunel.rtt?.let { "Oynama ${it.jitterMs} ms" } ?: "Ölçülüyor")
             if (tunel.isBuiltinWarp) {
                 SatinDugme(
-                    if (arama != null) "${arama.currentIndex}/${arama.totalCandidates} deneniyor, durdur" else "En düşük pingli rotayı bul",
+                    if (arama != null && !iyilestirme.suruyor) "${arama.currentIndex}/${arama.totalCandidates} deneniyor, durdur" else "En düşük pingli rotayı bul",
                     { if (arama != null) vm.cancelPingOptimization() else vm.findLowestPingRoute() },
                     Modifier.fillMaxWidth().padding(top = 18.dp),
                     acik = bagli && !iyilestirme.suruyor,

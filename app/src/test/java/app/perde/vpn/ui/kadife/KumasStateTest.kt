@@ -31,6 +31,13 @@ class KumasStateTest {
     }
 
     @Test
+    fun yavasCihazdaGercekSureyleDinlenir() {
+        val k = KumasState()
+        repeat(45) { k.adim(0.33f, false) } // saniyede 3 kare, 15 sn
+        assertTrue(k.dinleniyor)
+    }
+
+    @Test
     fun engellemeVeDokunusUyandirir() {
         for (hareket in listOf<(KumasState) -> Unit>({ it.darbe(0.5f, 0.5f) }, { it.bas(0.5f, 0.5f, true) }, { it.hedef(1f, 0f, 0f, 0f, 1f, 0f) })) {
             val k = KumasState()

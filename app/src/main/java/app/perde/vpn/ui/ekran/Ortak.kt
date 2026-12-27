@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -162,8 +163,11 @@ fun SayfaGovdesi(
     }
 }
 
-fun Modifier.ustSolma() =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+/** İçerik üstte eteğin, altta gezinme çubuğunun altına solarak girer. */
+@Composable
+fun Modifier.ustSolma(): Modifier {
+    val cubuk = WindowInsets.navigationBars.getBottom(LocalDensity.current)
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val h = 22.dp.toPx()
         drawRect(
@@ -171,7 +175,17 @@ fun Modifier.ustSolma() =
             size = size.copy(height = h),
             blendMode = BlendMode.DstIn,
         )
+        if (cubuk > 0) {
+            val bas = size.height - cubuk - h
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = bas, endY = size.height - cubuk * 0.8f),
+                topLeft = Offset(0f, bas),
+                size = size.copy(height = cubuk + h),
+                blendMode = BlendMode.DstIn,
+            )
+        }
     }
+}
 
 @Composable
 fun SayfaBasligi(ust: Dp, altYazi: String, baslik: @Composable () -> Unit) {

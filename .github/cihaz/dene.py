@@ -3,13 +3,30 @@ import gzip, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 
 PKT = "app.perde.vpn"
+# "ekran" ve "islem" ayrı emülatörlerde aynı anda koşar; verilmezse hepsi sırayla.
+BOLUM = sys.argv[2] if len(sys.argv) > 2 else "hepsi"
+EKRAN, ISLEM = BOLUM != "islem", BOLUM != "ekran"
 CIKTI = Path("goruntuler"); CIKTI.mkdir(exist_ok=True)
 hatalar = []
 
 
 def adb(*a, zaman=60):
-    r = subprocess.run(["adb", *a], capture_output=True, timeout=zaman)
+    try:
+        r = subprocess.run(["adb", *a], capture_output=True, timeout=zaman)
+    except subprocess.TimeoutExpired:
+        print("ZAMAN AŞIMI", *a[:3], flush=True)
+        return ""
     return (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+def ham(*a, zaman=90):
+    """exec-out çıktısı; yavaş emülatörde bir kez yeniden dener."""
+    for _ in range(2):
+        try:
+            return subprocess.run(["adb", "exec-out", *a], capture_output=True, timeout=zaman).stdout
+        except subprocess.TimeoutExpired:
+            print("ZAMAN AŞIMI", *a, flush=True)
+    return b""
 
 
 def sh(k, zaman=60):
@@ -17,8 +34,11 @@ def sh(k, zaman=60):
 
 
 def cek(ad):
-    r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
-    (CIKTI / f"{ad}.png").write_bytes(r.stdout)
+    b = ham("screencap", "-p")
+    if b:
+        (CIKTI / f"{ad}.png").write_bytes(b)
+    else:
+        print("KARE ALINAMADI", ad, flush=True)
 
 
 def kareler():
@@ -26,7 +46,7 @@ def kareler():
     return int(m.group(1)) if m else -1
 
 
-def dinlen(en_cok=25):
+def dinlen(en_cok=60):
     """Kumaş ve kurdele durana kadar bekler; emülatör çizerken ekran ağacı okunamıyor."""
     son = time.time() + en_cok
     while time.time() < son:
@@ -41,14 +61,13 @@ def agac():
     """Uygulamanın ekran ağacı; okunamazsa None (eksik yazıdan ayrı bir hatadır)."""
     for deneme in range(5):
         sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml", 90)
-        ham = subprocess.run(["adb", "exec-out", "cat", "/sdcard/u.xml"], capture_output=True, timeout=30).stdout
         try:
-            a = ET.fromstring(ham)
+            a = ET.fromstring(ham("cat", "/sdcard/u.xml", zaman=30))
             if any(n.get("package") == PKT and (n.get("text") or n.get("content-desc")) for n in a.iter("node")):
                 return a
         except ET.ParseError:
             pass
-        dinlen(10)
+        dinlen(20)
     return None
 
 
@@ -151,7 +170,8 @@ if bagli:
         time.sleep(0.4)
     cek("4-carpma")
 
-for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı", "iyileştir"), ("Ayarlar", "Güncelleme"))):
+EKRANLAR = (("Reklamlar", "Süzme gücü"), ("Bağlantı", "iyileştir"), ("Ayarlar", "Güncelleme"))
+for i, (ekran, metin) in enumerate(EKRANLAR if EKRAN else ()):
     if dokun(ekran, 2.5):
         dinlen()
         yazi_var(f"{ekran} ekranı", metin)
@@ -166,7 +186,7 @@ for i, (ekran, metin) in enumerate((("Reklamlar", "Süzme gücü"), ("Bağlantı
         time.sleep(1.5)
 
 SONUCLAR = ("Daha iyi", "Zaten en iyi yolda", "Ölçüldü")
-if dokun("Bağlantı", 2.5):
+if ISLEM and dokun("Bağlantı", 2.5):
     dinlen()
     dugme = next((x for x in ("Wi-Fi'yi iyileştir", "Bağlantıyı iyileştir") if bul(x)), "Wi-Fi'yi iyileştir")
     if dokun(dugme, 1.5):
@@ -184,7 +204,7 @@ if dokun("Bağlantı", 2.5):
     sh("input keyevent BACK")
     time.sleep(1.5)
 
-if dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 6):
+if ISLEM and dokun("Ayarlar", 2) and dokun("Her şeyi güncelle", 6):
     tamam = False
     for _ in range(12):
         if any(bul(x) for x in ("Her şey güncel", "indiriliyor", "onayını")):

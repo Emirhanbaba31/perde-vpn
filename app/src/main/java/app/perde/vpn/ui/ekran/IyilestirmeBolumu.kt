@@ -35,6 +35,7 @@ import app.perde.vpn.core.tunnel.Iyilestirme
 import app.perde.vpn.core.tunnel.IyilestirmeAdimi
 import app.perde.vpn.core.tunnel.IyilestirmeSonucu
 import app.perde.vpn.core.tunnel.Oneri
+import app.perde.vpn.core.tunnel.RttMeasurement
 import app.perde.vpn.core.tunnel.SorunYeri
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
@@ -173,7 +174,8 @@ private fun Sonuc(vm: PerdeViewModel, d: Iyilestirme, bagli: Boolean, context: C
         Aciklama(if (once != null) "Oynama ${once.jitterMs} ms'den ${sonra.jitterMs} ms'ye geçti." else "Oynama ${sonra.jitterMs} ms")
     }
     Aciklama(d.aciklama(bagli), Modifier.padding(top = 6.dp))
-    d.ag?.takeIf { it.wifi }?.let { Olcumler(it) }
+    val simdiki = if (d.sonuc == IyilestirmeSonucu.IYILESTI) null else once
+    Olcumler(d.ag, simdiki)
     d.oneriler.forEach { Aciklama(it.yazi(), Modifier.padding(top = 12.dp), KadifeRenk.altYazi) }
 
     val wifiOnerisi = d.oneriler.any { it == Oneri.BES_GHZ || it == Oneri.MODEME_YAKLAS }
@@ -191,8 +193,10 @@ private fun Sonuc(vm: PerdeViewModel, d: Iyilestirme, bagli: Boolean, context: C
 }
 
 @Composable
-private fun Olcumler(a: AgOlcumu) {
+private fun Olcumler(a: AgOlcumu?, rtt: RttMeasurement?) {
     Column(Modifier.padding(top = 8.dp)) {
+        rtt?.let { Satir("Gecikme", "Oynama ${it.jitterMs} ms", "${it.medianMs} ms") }
+        if (a?.wifi != true) return@Column
         a.rssi?.let { Satir("Sinyal", "$it dBm", sinyalYaz(it)) }
         a.frekans?.let { Satir("Bant", a.hizMbps?.let { h -> "Bağlantı hızı $h Mbps" }, bantYaz(it)) }
         a.modemMs?.let { Satir("Modeme gecikme", a.modemOynamaMs?.let { o -> "Oynama $o ms" }, "$it ms") }
