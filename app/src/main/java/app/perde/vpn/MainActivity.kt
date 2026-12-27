@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.service.PerdeIntents
 import app.perde.vpn.ui.KadifeApp
 import app.perde.vpn.ui.PerdeViewModel
@@ -68,6 +69,9 @@ class MainActivity : ComponentActivity() {
     private fun handleTileConnectIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(PerdeIntents.EXTRA_REQUEST_CONNECT, false) == true) {
             intent.removeExtra(PerdeIntents.EXTRA_REQUEST_CONNECT)
+            // Kısayol VPN açıkken de seçilebilir; çalışan bağlantı yeniden kurulmasın.
+            val durum = viewModel.tunnelState.value.status
+            if (durum is TunnelStatus.Connected || durum is TunnelStatus.Connecting) return
             startConnectWithPermissionCheck()
         }
     }

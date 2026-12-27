@@ -140,6 +140,12 @@ class FilterController(
         }
     }
 
+    /** Sayaçları çekirdekten okuyup döner; widget ve bildirim için. */
+    suspend fun oku(): FilterUiState = withContext(Dispatchers.IO) {
+        yenileIc()
+        _durum.value
+    }
+
     /** Yalnız ekran açıkken çağrılır; arka planda yoklama yok. */
     fun yenile() {
         if (!_durum.value.destek) return

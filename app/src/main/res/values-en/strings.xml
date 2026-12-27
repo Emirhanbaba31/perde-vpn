@@ -11,4 +11,6 @@
     <string name="tap_to_protect">Tap to hide traffic</string>
     <string name="tap_to_disconnect">Tap to disconnect</string>
     <string name="amnezia_uri_error">This is AmneziaVPN\'s packed format (vpn://). Please export as a plain WireGuard / AmneziaWG .conf file instead.</string>
+    <string name="widget_aciklama">Connection status, ads blocked today and a connect button</string>
+    <string name="kisayol_baglan">Connect</string>
 </resources>

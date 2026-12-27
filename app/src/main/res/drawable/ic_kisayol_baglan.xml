@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:fillColor="#1B1716" android:pathData="M24,2a22,22 0 1,0 0,44a22,22 0 1,0 0,-44z" />
+    <!-- Uygulamadaki çentikli saten kurdele -->
+    <path android:fillColor="#E9E0D2" android:pathData="M9,18.5L39,17.5L35.5,24L39,30.5L9,31.5L12.5,25z" />
+    <path android:fillColor="#C9BEAE" android:pathData="M9,18.5L15,18.3L15,31.3L9,31.5L12.5,25zM29,17.8L33,17.7L33,30.7L29,30.8z" />
+    <path android:strokeColor="#857965" android:strokeWidth="0.9" android:pathData="M14,20.6h3M19,20.4h3M24,20.2h3M29,20h3M14,29.1h3M19,28.9h3M24,28.7h3M29,28.5h3" />
+</vector>

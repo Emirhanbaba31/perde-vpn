@@ -16,6 +16,8 @@ En son derlenmiş `.apk` dosyalarını **Releases** sayfasından doğrudan telef
 - **AmneziaWG DPI Koruması & Akıllı Kurtarma:** Operatör kısıtlamalarına karşı 6 adımlı otomatik IPv4 + IPv6 endpoint ve DPI preset kurtarma.
 - **5 Kademeli Hızlandırma & Oyun Profili:** Normal / Dengeli / Hızlı / Turbo / Oyun profilleri, tünel içi gecikme ve oynama (`ms`) ölçümü, kesintisiz `UP → UP` geçişli **"En düşük pingli rotayı bul"** tarayıcısı.
 - **Tek Dokunuşla Wi-Fi İyileştirme:** Sinyali, bandı, modeme gecikmeyi ve tünel gecikmesini ölçer; daha hızlı rotaya geçer, yeniden ölçer, belirgin kazanç yoksa eski hâline döner. Sorunun Wi-Fi'de mi internette mi olduğunu söyler. Android izin vermediği için modem ayarlarını, kanalı ya da bandı değiştirmez; konum izni istemez.
+- **Haftalık Özet ve Uygulama Sayıları:** Son yedi günün engellemeleri ve bugün en çok reklam ya da izleyici deneyen uygulamalar.
+- **Ana Ekran Widget'ı, Canlı Bildirim ve Kısayol:** Kumaş görünümlü widget'tan durum ve bugünkü sayı görülür, bağlanılır ya da kesilir. Bildirim durdurulan reklam sayısını yazar. Ekran kapalıyken hiçbiri çalışmaz.
 - **5 Kademeli Veri Tasarrufu:** Sınırlı ağ (metered) işareti, DPI sınırı ve akıllı keepalive kontrolü.
 - **PC için WARP Paketi:** Telefon kimliğinden ayrı izole PC WARP kimliğiyle AmneziaWG for Windows için 3 yedekli `.conf` paketi.
 - **Ağ Hafızası:** Konum izni istemeden Wi-Fi ve mobil operatörlere göre çalışan yolu hatırlar.

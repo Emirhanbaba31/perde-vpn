@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 object PerdeIntents {
     const val EXTRA_REQUEST_CONNECT = "app.perde.vpn.EXTRA_REQUEST_CONNECT"
     const val ACTION_DISCONNECT = "app.perde.vpn.ACTION_DISCONNECT"
+    const val ACTION_CONNECT = "app.perde.vpn.ACTION_CONNECT"
 }
 
 data class TileRenderModel(

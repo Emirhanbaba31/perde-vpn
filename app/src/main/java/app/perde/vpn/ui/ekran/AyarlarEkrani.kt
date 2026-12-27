@@ -22,6 +22,7 @@ import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 import app.perde.vpn.core.tunnel.WarpIdentity
 import app.perde.vpn.core.update.UpdateState
+import app.perde.vpn.service.KadifeWidget
 import app.perde.vpn.ui.PerdeViewModel
 import app.perde.vpn.ui.kadife.DikisKademe
 import app.perde.vpn.ui.kadife.IplikCubugu
@@ -135,7 +136,15 @@ fun AyarlarEkrani(
                 if (agSayisi > 0) vm::clearNetworkMemory else null,
             )
         }
-        Giris(4) {
+        if (KadifeWidget.eklenebilirMi(context)) {
+            Giris(4) {
+                BolumBasligi("Ana ekran")
+                Satir("Kadife widget'ı", "Durum, bugünkü sayı ve Bağlan düğmesi", "Ekle") {
+                    if (!KadifeWidget.eklemeIste(context)) vm.showMessage("Ana ekranın widget eklemeyi desteklemiyor.")
+                }
+            }
+        }
+        Giris(5) {
             BolumBasligi("Kayıt")
             Satir("Bağlantı günlüğü", "Yalnız bu telefonda tutulur", "Göster") { onGit(Ekran.GUNLUK) }
         }

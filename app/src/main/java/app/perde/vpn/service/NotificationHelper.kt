@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.perde.vpn.R
+import app.perde.vpn.core.filter.FilterSettings
+import app.perde.vpn.core.filter.FilterUiState
 import app.perde.vpn.core.tunnel.TunnelStatus
 import app.perde.vpn.core.tunnel.TunnelUiState
 
@@ -25,7 +27,7 @@ class NotificationHelper(
         ensureChannel()
     }
 
-    fun updateForState(state: TunnelUiState) {
+    fun updateForState(state: TunnelUiState, ayar: FilterSettings, suzgec: FilterUiState) {
         val manager = NotificationManagerCompat.from(appContext)
         when (val status = state.status) {
             TunnelStatus.Disconnected, is TunnelStatus.Error -> {
@@ -45,10 +47,9 @@ class NotificationHelper(
             }
 
             is TunnelStatus.Connected -> {
-                val colo = state.trace?.colo?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                val text = "${state.activeProfileName}$colo, trafik şifreli"
+                val (title, text) = bildirimYazisi(state, ayar, suzgec)
                 val notification = baseBuilder(
-                    title = "Kadife bağlı",
+                    title = title,
                     text = text,
                 )
                     .setWhen(status.connectedAtEpochMs)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_kisayol_baglan"
+        android:shortcutId="baglan"
+        android:shortcutLongLabel="@string/kisayol_baglan"
+        android:shortcutShortLabel="@string/kisayol_baglan">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="app.perde.vpn.MainActivity"
+            android:targetPackage="app.perde.vpn">
+            <extra
+                android:name="app.perde.vpn.EXTRA_REQUEST_CONNECT"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

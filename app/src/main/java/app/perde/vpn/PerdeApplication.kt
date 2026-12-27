@@ -1,6 +1,7 @@
 package app.perde.vpn
 
 import android.app.Application
+import app.perde.vpn.service.CanliYuzeyler
 import app.perde.vpn.service.NotificationHelper
 import app.perde.vpn.service.PcBundleShareHelper
 import app.perde.vpn.core.tunnel.TunnelStatus
@@ -13,6 +14,8 @@ class PerdeApplication : Application() {
 
     lateinit var container: AppContainer
         private set
+    lateinit var canli: CanliYuzeyler
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -20,11 +23,9 @@ class PerdeApplication : Application() {
         val notificationHelper = NotificationHelper(this)
         container = AppContainer(
             appContext = this,
-            onNotificationStateChanged = { uiState ->
-                notificationHelper.updateForState(uiState)
-                PerdeTileService.requestListeningUpdate(this)
-            },
+            onNotificationStateChanged = { PerdeTileService.requestListeningUpdate(this) },
         )
+        canli = CanliYuzeyler(this, container, notificationHelper).also { it.basla() }
         container.filter.basla()
         container.applicationScope.launch {
             container.tunnelManager.state.map { it.status::class }.distinctUntilChanged().collect {

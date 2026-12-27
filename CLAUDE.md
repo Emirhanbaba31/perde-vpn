@@ -13,7 +13,7 @@
   - **CI Workflows:**
     - `.github/workflows/native.yml` (**Tunnel core**) — runs `native/derle.sh` for `test` (vet, `-race`, bench, 20s fuzz) and ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`; uploads `jni-<abi>` artifacts (`*.so`). Callable via `workflow_call`.
     - `.github/workflows/android-ci.yml` (**Android CI**) — calls `native.yml`, downloads `jni-*` into `app/src/main/jniLibs`, then runs `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`.
-    - `.github/workflows/cihaz.yml` (**Device test**) — calls `native.yml`, merges `jni-*` into `app/src/main/jniLibs`, builds debug APK, runs `.github/cihaz/dene.py` in two parallel parts (`ekran`, `islem`) on API `34` and `30` `x86_64` `google_apis` emulators (`pixel_6`, KVM). Verifies WARP connect, blocklist downloads, blocked domains resolving to `0.0.0.0`/`127.0.0.1`/`::`, DoT port 853 block, UI screens, at most 5 frames in 10 idle seconds, the connection optimizer, update check, disconnect, and zero crashes/`RuntimeShader`/`SkSL` errors; uploads `goruntuler-<api>-<part>` (full size + `logcat.txt.gz`) and `kucuk-<api>-<part>` (half-size JPEG). "EKRAN OKUNAMADI" means uiautomator could not read the tree on the software GPU, not that text is missing.
+    - `.github/workflows/cihaz.yml` (**Device test**) — calls `native.yml`, merges `jni-*` into `app/src/main/jniLibs`, builds debug APK, runs `.github/cihaz/dene.py` in parallel parts (`ekran`, `islem`, `dongu`, `yuk`, `widget`) on API `34` and `30` `x86_64` `google_apis` emulators (`pixel_6`, KVM). Verifies WARP connect, blocklist downloads, blocked domains resolving to `0.0.0.0`/`127.0.0.1`/`::`, DoT port 853 block, UI screens, at most 5 frames in 10 idle seconds, the connection optimizer, update check, disconnect, and zero crashes/`RuntimeShader`/`SkSL` errors; uploads `goruntuler-<api>-<part>` (full size + `logcat.txt.gz`) and `kucuk-<api>-<part>` (half-size JPEG). "EKRAN OKUNAMADI" means uiautomator could not read the tree on the software GPU, not that text is missing.
 
 ## On-Device DNS Filter Architecture
 - **Build & hook (`native/derle.sh`):** Clones `zaneschepke/amneziawg-android` `v2.3.7` (Go `1.24.4`, SHA-256 verified), copies `native/suzgec/*.go` and `native/kopru/*`, and patches `vpn/vpn.go` with a single-line wrapper: `device.NewDevice(suzCihaz{tunnel},`. Sets `-X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/app.perde.vpn/cache/amneziawg`.
@@ -52,6 +52,11 @@
   - `Kurdele.kt` — notched, stitched satin pull/tap ribbon button.
   - `Ilmek.kt` — `IlmekSirasi`, stitches that tighten step by step (infinite transition only while running).
   - `Parcalar.kt` — `DonenSayi`, `AcilanYazi`, `DokumaSecici`, `DikisKademe`, `SatinDugme`, `KadifeAnahtar`, `RotaYarisi`, `IplikCubugu`, `Dugum`, `GecikmeCizgisi`.
+
+## Live Surfaces (`service/`)
+- `CanliYuzeyler.kt` refreshes the notification and the widget on state changes, on screen-on, and every 60 s while connected with the screen on. Nothing polls while the screen is off.
+- `WidgetModeli.kt` holds all widget and notification texts (pure, tested). `WidgetCizer.kt` draws the whole widget as one bitmap, because RemoteViews cannot use the app fonts: cloth from `drawable-nodpi/widget_perde_{kapali,acik}.webp` (single frames of the engine in `docs/design/kadife.html`), Bodoni/Albert text and the notched ribbon. The ribbon's touch area in `layout/widget_kadife.xml` must match `KURDELE_DP`/`ALT_PAY_DP`.
+- Without VPN permission the widget button opens the app instead of broadcasting. The `baglan` shortcut and the widget reuse `EXTRA_REQUEST_CONNECT`, which `MainActivity` ignores while already connected.
 
 ## One-Tap Connection Optimizer (`core/tunnel/BaglantiIyilestirici.kt`)
 - Flow: `WifiOlcer.olc()` (RSSI, band, link speed, router latency via a protected socket to the default gateway) → `measureRtt(7)` → `TunnelManager.findLowestPingRoute()` → `measureRtt(7)` again. Keeps the new route only if median + jitter drops by at least `max(3 ms, 10%)` (`IyilestirmeKarari.belirginIyi`), otherwise `restoreRoute()` puts the old one back.

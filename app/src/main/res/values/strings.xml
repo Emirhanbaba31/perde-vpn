@@ -11,4 +11,6 @@
     <string name="tap_to_protect">Gizlenmek için dokun</string>
     <string name="tap_to_disconnect">Kesmek için dokun</string>
     <string name="amnezia_uri_error">Bu AmneziaVPN\'in paketli formatı (vpn://). Lütfen Amnezia uygulamasından \"WireGuard / AmneziaWG .conf olarak paylaş\" seçeneğini kullanın.</string>
+    <string name="widget_aciklama">Bağlantı durumu, bugün durdurulan reklam sayısı ve Bağlan düğmesi</string>
+    <string name="kisayol_baglan">Bağlan</string>
 </resources>

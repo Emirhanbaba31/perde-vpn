@@ -6,7 +6,7 @@ PKT = "app.perde.vpn"
 # "ekran" ve "islem" ayrı emülatörlerde aynı anda koşar; verilmezse hepsi sırayla.
 BOLUM = sys.argv[2] if len(sys.argv) > 2 else "hepsi"
 EKRAN, ISLEM = BOLUM in ("ekran", "hepsi"), BOLUM in ("islem", "hepsi")
-DONGU, YUK = BOLUM == "dongu", BOLUM == "yuk"
+DONGU, YUK, WIDGET = BOLUM == "dongu", BOLUM == "yuk", BOLUM == "widget"
 CIKTI = Path("goruntuler"); CIKTI.mkdir(exist_ok=True)
 hatalar = []
 
@@ -184,6 +184,105 @@ time.sleep(10)
 bos = kareler() - k0
 denetle("boşta 10 sn'de en çok 5 kare", 0 <= bos <= 5, f"{bos} kare")
 yazi_var("açılış", "veya aşağı çek")
+
+if WIDGET:
+    def ekran():
+        """Ana ekran dahil o an görünen her şey."""
+        for _ in range(4):
+            sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml", 90)
+            try:
+                return ET.fromstring(ham("cat", "/sdcard/u.xml", zaman=30))
+            except ET.ParseError:
+                time.sleep(2)
+        return ET.fromstring("<x/>")
+
+    def bas(yazi, bekle_sn=2):
+        k = bul(yazi, ekran())
+        if k:
+            sh(f"input tap {k[0]} {k[1]}")
+            time.sleep(bekle_sn)
+        return k is not None
+
+    def tunel(acik, sn=45):
+        son = time.time() + sn
+        while time.time() < son:
+            if ("tun0" in sh("ip addr show tun0") and "does not exist" not in sh("ip addr show tun0")) == acik:
+                return True
+            time.sleep(1)
+        return False
+
+    def widget_yazisi(desen, sn=40):
+        """Ana ekrandaki widget'ın ekran okuyucu metni."""
+        son, g = time.time() + sn, ""
+        while time.time() < son:
+            g = next((n.get("content-desc") for n in ekran().iter("node") if (n.get("content-desc") or "").startswith("Kadife, ")), "")
+            if re.search(desen, g):
+                break
+            time.sleep(1.5)
+        return g
+
+    denetle("kısayol kayıtlı", "id=baglan" in sh(f"dumpsys shortcut {PKT}") or "baglan" in sh("dumpsys shortcut | grep -i baglan"))
+    dokun("Ayarlar", 2.5)
+    for _ in range(6):
+        if bul("Kadife widget'ı"):
+            break
+        sh("input swipe 500 1500 500 700 300")
+        time.sleep(1.2)
+    cek("w0-ayarlar")
+    dokun("Kadife widget'ı", 4)
+    cek("w1-ekle")
+    denetle("widget ekleme penceresi", bas("Add automatically") or bas("Add to home screen") or bas("Add to Home screen") or bas("ADD AUTOMATICALLY"))
+    sh("input keyevent HOME")
+    time.sleep(4)
+    g = widget_yazisi("Kapalı")
+    denetle("widget ana ekranda", "Kapalı" in g, g)
+    cek("w2-kapali")
+
+    denetle("widget'tan bağlanma", bas("Bağlan", 1) and tunel(True))
+    cek("w3-baglaniyor")
+    g = widget_yazisi(r"durduruldu|trafik şifreli", 60)
+    denetle("widget bağlı durumu gösteriyor", re.search(r"durduruldu|trafik şifreli", g) is not None, g)
+    for _ in range(50):
+        dosyalar = sh(f"run-as {PKT} ls files/listeler")
+        if all(f"{x}.txt" in dosyalar for x in ("pro", "turk-adlist", "tif.mini", "doh")):
+            break
+        time.sleep(3)
+    time.sleep(8)
+    for i in range(7):
+        sh(f"ping -c1 -W1 w{i}.doubleclick.net")
+    # Ekranı kapatıp açmak sayıyı hemen yeniler.
+    sh("input keyevent SLEEP"); time.sleep(3); sh("input keyevent WAKEUP"); time.sleep(1); sh("wm dismiss-keyguard"); time.sleep(3)
+    g = widget_yazisi(r"Kadife, [1-9]", 75)
+    denetle("widget engelleme sayısını gösteriyor", re.search(r"Kadife, [1-9][\d.]*, bugün durduruldu", g) is not None, g)
+    cek("w4-sayi")
+    b = sh("dumpsys notification --noredact | grep -a 'android.title'")
+    denetle("bildirim engelleme sayısını gösteriyor", "reklam ve izleyici durduruldu" in b, b.strip()[:120])
+    sh("cmd statusbar expand-notifications"); time.sleep(3)
+    cek("w5-bildirim")
+    sh("cmd statusbar collapse"); time.sleep(2)
+
+    once = adb("logcat", "-d", "-s", "AmneziaWG/AbstractBackend:I").count("perde0 UP")
+    sh(f"am start -W -a android.intent.action.VIEW -n {PKT}/.MainActivity --ez app.perde.vpn.EXTRA_REQUEST_CONNECT true"); time.sleep(6)
+    sonra = adb("logcat", "-d", "-s", "AmneziaWG/AbstractBackend:I").count("perde0 UP")
+    denetle("bağlıyken kısayol bağlantıyı bozmuyor", once == sonra and tunel(True, 3), f"{once} -> {sonra}")
+    sh("input keyevent HOME"); time.sleep(3)
+    denetle("widget'tan kesme", bas("Kes", 1) and tunel(False))
+    g = widget_yazisi("Kapalı")
+    denetle("widget kapandığını gösteriyor", "Kapalı" in g, g)
+    cek("w6-kesildi")
+    b = sh("dumpsys notification --noredact | grep -a 'android.title' | grep -a -i 'kadife\\|durduruldu'")
+    denetle("bildirim kalktı", "durduruldu" not in b and "Kadife bağlı" not in b, b.strip()[:120])
+
+    sh(f"am start -W -a android.intent.action.VIEW -n {PKT}/.MainActivity --ez app.perde.vpn.EXTRA_REQUEST_CONNECT true")
+    denetle("kısayol bağlıyor", tunel(True))
+    time.sleep(4)
+    cek("w7-kisayol")
+    gunluk = adb("logcat", "-d", "-v", "time", zaman=60)
+    with gzip.open(CIKTI / "logcat.txt.gz", "wt", encoding="utf-8") as f:
+        f.write(gunluk)
+    denetle("çökme yok", PKT not in re.findall(r"FATAL EXCEPTION.*\n.*Process: (\S+?),", gunluk) and f"ANR in {PKT}" not in gunluk)
+    print("\nSONUÇ:", "hepsi geçti" if not hatalar else hatalar)
+    sys.exit(1 if hatalar else 0)
 
 if ISLEM:
     c = iz()
