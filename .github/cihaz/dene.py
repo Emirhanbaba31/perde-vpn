@@ -179,9 +179,15 @@ sh(f"am start -W -n {PKT}/.MainActivity")
 time.sleep(5)
 cek("1-kapali")
 denetle("kumaş dinlendi", dinlen())
-k0 = kareler()
-time.sleep(10)
-bos = kareler() - k0
+# Tek bir dış uyanma (algılayıcı, sistem penceresi) hata değildir; sürekli çizim ikinci ölçümde de görünür.
+for _ in range(2):
+    k0 = kareler()
+    time.sleep(10)
+    bos = kareler() - k0
+    if 0 <= bos <= 5:
+        break
+    print("kumaş uyandı:", bos, "kare", flush=True)
+    dinlen()
 denetle("boşta 10 sn'de en çok 5 kare", 0 <= bos <= 5, f"{bos} kare")
 yazi_var("açılış", "veya aşağı çek")
 
@@ -223,8 +229,10 @@ if WIDGET:
 
     denetle("kısayol kayıtlı", "id=baglan" in sh(f"dumpsys shortcut {PKT}") or "baglan" in sh("dumpsys shortcut | grep -i baglan"))
     dokun("Ayarlar", 2.5)
-    for _ in range(6):
-        if bul("Kadife widget'ı"):
+    boy = int(re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1][1])
+    for _ in range(8):
+        k = bul("Kadife widget'ı")
+        if k and boy * .3 < k[1] < boy * .8:  # gezinme çubuğunun altında kalan satır da ağaçta görünür
             break
         sh("input swipe 500 1500 500 700 300")
         time.sleep(1.2)
@@ -313,8 +321,11 @@ if DONGU:
             cek("9-baglanamadi")
             son = [x for x in adb("logcat", "-d", "-v", "time").splitlines()
                    if re.search(r"Tun/perde0|AbstractBackend|No new touched window|ANR in|EVENT_NETWORK_INFO", x) and "UAPI" not in x and "worker" not in x]
-            for satir in son[-45:]:
+            for satir in [x for x in son if "NETWORK_INFO" in x][-8:] + son[-12:]:
                 print("TUNEL", satir[6:170])
+            print("TUNEL ağ:", sh("dumpsys connectivity | grep -a -E 'Active default|VALIDATED' | head -n 4")[:500].replace("\n", " | "))
+            for hedef in ("162.159.192.1", "1.1.1.1"):
+                print("TUNEL yol:", sh(f"ip route get {hedef} mark 0x20000").strip()[:120], "| ping:", sh(f"ping -c1 -W2 -I wlan0 {hedef} | tail -n 2").strip()[:120].replace("\n", " "))
             break
         tur += 1
         adb("shell", "for i in 1 2 3 4 5 6; do ping -c1 -W1 d$i.doubleclick.net & ping -c1 -W1 w$i.wikipedia.org & done >/dev/null 2>&1; sleep 0.4")
@@ -345,7 +356,11 @@ if not bagli:
     cek("3-baglanamadi")
     print("DNS:", ip("example.com"), "| yol:", sh("ip route get 162.159.192.1").strip()[:120], flush=True)
 if bagli and ISLEM:
-    c = iz()
+    for _ in range(6):  # el sıkışma, Android trafiği VPN'e çevirmeden birkaç saniye önce bitebilir
+        c = iz()
+        if re.search(r"warp=(on|plus)", c):
+            break
+        time.sleep(2)
     denetle("sızıntı ölçeri VPN'i görüyor", re.search(r"warp=(on|plus)", c) is not None, c)
 if bagli:
     # Listeler tünelden iner. Hepsi inince DNS AdGuard'dan Cloudflare'e döner ve arayüz bir kez yenilenir;

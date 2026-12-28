@@ -9,6 +9,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import app.perde.vpn.BuildConfig
 import app.perde.vpn.core.filter.bostaTutma
 import app.perde.vpn.core.filter.NativeFilter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,9 +22,14 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlin.coroutines.coroutineContext
 
 @Serializable
@@ -62,6 +68,13 @@ object UpdateLogic {
     fun etiket(adres: String?): String? =
         adres?.substringAfter("/releases/tag/", "")?.substringBefore('?')?.takeIf { it.isNotEmpty() && '/' !in it }
 
+    /** Ağ hataları sistemden İngilizce gelir ("Connection reset"); bizim iletilerimiz zaten Türkçedir. */
+    fun hataYazisi(e: Throwable): String =
+        if (agHatasiMi(e)) "Bağlantı koptu. İnternetini denetleyip yeniden dene." else e.message ?: "Güncellenemedi"
+
+    fun agHatasiMi(e: Throwable): Boolean =
+        e is SocketException || e is UnknownHostException || e is InterruptedIOException || e is SSLException || e is EOFException
+
     /** Telefonun işlemcisine uyan APK, yoksa hepsini içeren. */
     fun sec(r: Release, abis: List<String>): ReleaseAsset? =
         abis.firstNotNullOfOrNull { a -> r.assets.firstOrNull { it.name.endsWith("-$a.apk") } }
@@ -80,7 +93,16 @@ class AppUpdater(private val context: Context, private val bagliMi: () -> Boolea
 
     fun yaz(d: UpdateState) { _durum.value = d }
 
-    suspend fun yeniSurum(): Release? = withContext(Dispatchers.IO) {
+    /** Tünel o sırada yenilendiyse ilk istek kopabilir; bir kez yeniden denenir. */
+    suspend fun yeniSurum(): Release? = try {
+        surumSor()
+    } catch (e: IOException) {
+        if (!UpdateLogic.agHatasiMi(e)) throw e
+        delay(1_500)
+        surumSor()
+    }
+
+    private suspend fun surumSor(): Release? = withContext(Dispatchers.IO) {
         val istek = Request.Builder().url("https://api.github.com/repos/$DEPO/releases/latest")
             .header("Accept", "application/vnd.github+json").build()
         client.newCall(istek).execute().use { c ->

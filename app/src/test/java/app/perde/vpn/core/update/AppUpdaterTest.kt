@@ -32,6 +32,14 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun networkErrorsAreShownInTurkishAndOwnMessagesStay() {
+        for (e in listOf(java.net.SocketException("Connection reset"), java.net.UnknownHostException("api.github.com"), java.net.SocketTimeoutException("timeout"))) {
+            assertEquals("Bağlantı koptu. İnternetini denetleyip yeniden dene.", UpdateLogic.hataYazisi(e))
+        }
+        assertEquals("Dosya bozuk indi", UpdateLogic.hataYazisi(java.io.IOException("Dosya bozuk indi")))
+    }
+
+    @Test
     fun secPrefersMatchingAbiOrderThenUniversalThenNull() {
         val arm64 = ReleaseAsset("Kadife-v2.0.1-arm64-v8a.apk", "https://example.test/arm64.apk")
         val arm32 = ReleaseAsset("Kadife-v2.0.1-armeabi-v7a.apk", "https://example.test/arm32.apk")

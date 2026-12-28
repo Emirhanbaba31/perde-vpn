@@ -14,6 +14,7 @@ import app.perde.vpn.core.tunnel.CustomProfile
 import app.perde.vpn.core.tunnel.DataSaverPreset
 import app.perde.vpn.core.filter.FilterSettings
 import app.perde.vpn.core.tunnel.DnsPreset
+import app.perde.vpn.core.update.UpdateLogic
 import app.perde.vpn.core.update.UpdateState
 import app.perde.vpn.core.tunnel.DpiPreset
 import app.perde.vpn.core.tunnel.FallbackPlanner
@@ -414,7 +415,7 @@ class PerdeViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updater.yaz(UpdateState.Hata(e.message ?: "Güncellenemedi"))
+                updater.yaz(UpdateState.Hata(UpdateLogic.hataYazisi(e)))
             }
         }
     }
