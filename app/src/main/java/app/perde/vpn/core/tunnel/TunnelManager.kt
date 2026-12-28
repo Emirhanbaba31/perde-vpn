@@ -435,7 +435,8 @@ class TunnelManager(
         connectBuiltinWarp(settings, networkKey)
     }
 
-    private suspend fun connectBuiltinWarp(settings: AppSettings, networkKey: String) {
+    private suspend fun connectBuiltinWarp(settings: AppSettings, startNetworkKey: String) {
+        val keyAtStart = networkKeyProvider()
         updateState {
             TunnelUiState(
                 status = TunnelStatus.Connecting("WARP kimliği hazırlanıyor..."),
@@ -471,7 +472,7 @@ class TunnelManager(
         val effectiveWatchdogTimeoutMs = watchdogTimeoutMs ?: tuning.watchdogTimeoutMs
         val effectiveWatchdogPollMs = watchdogPollMs ?: tuning.watchdogPollMs
 
-        val remembered = store.getNetworkMemory()[networkKey]
+        val remembered = store.getNetworkMemory()[startNetworkKey]
         val candidates = FallbackPlanner.planAttempts(
             preferredPreset = tuning.effectivePreferredDpi,
             remembered = remembered,
@@ -550,6 +551,9 @@ class TunnelManager(
 
                 if (handshakeReady) {
                     val nowMs = System.currentTimeMillis()
+                    // Wi-Fi may drop while connecting. Recording the network the handshake really used keeps the
+                    // switch back from being ignored as "same network", which left the tunnel silent for ~40 s.
+                    val networkKey = networkKeyProvider().takeIf { it != keyAtStart && it != "other" } ?: startNetworkKey
                     val connectDurationMs = (nowMs - connectStartMs).coerceAtLeast(0L)
                     val handshakeDurationMs = (nowMs - attemptStartMs).coerceAtLeast(0L)
                     store.saveWorkingEndpoint(

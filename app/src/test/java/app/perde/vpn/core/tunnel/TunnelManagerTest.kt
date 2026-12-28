@@ -1305,4 +1305,36 @@ class TunnelManagerTest {
         assertEquals("162.159.193.1:2408", store.getNetworkMemory()["wifi:home"]?.endpoint)
         assertEquals(0, backend.setDownCalls)
     }
+
+    @Test
+    fun networkThatChangedWhileConnectingIsRecordedSoTheWayBackRecovers() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryPerdeStore()
+        val backend = FakeBackend(yieldOnSuspend = true)
+        val manager = TunnelManager(
+            store = store,
+            backend = backend,
+            warpApi = FakeWarpApi(),
+            logStore = ConnectionLogStore(),
+            // Wi-Fi drops while the tunnel is coming up, so the handshake completes over mobile data.
+            networkKeyProvider = { if (backend.up) "cell:28601" else "wifi:home" },
+            scope = this,
+            ioDispatcher = dispatcher,
+            watchdogTimeoutMs = 100L,
+            watchdogPollMs = 20L,
+            networkSwitchDebounceMs = 50L,
+            networkStallCheckMs = 50L,
+        )
+        manager.connect()
+        advanceUntilIdle()
+        assertEquals("cell:28601", (manager.state.value.status as TunnelStatus.Connected).networkKey)
+        assertEquals(setOf("cell:28601"), store.getNetworkMemory().keys)
+
+        // Wi-Fi returns and the old session gets no replies on it.
+        backend.fakeHandshakeEpochMs = 1L
+        val before = backend.startedEndpoints.size
+        manager.onUnderlyingNetworkChanged("wifi:home")
+        advanceUntilIdle()
+        assertTrue("The tunnel must be renewed on the new network", backend.startedEndpoints.size > before)
+    }
 }
