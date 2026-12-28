@@ -3,7 +3,7 @@
 **Kadife** (formerly **Perde**, `app.perde.vpn`) is a serverless, privacy-first Android VPN app with on-device DNS ad/tracker filtering, built with Kotlin + Jetpack Compose + Material 3 (**Kadife** AGSL curtain UI, Bodoni Moda + Albert Sans variable fonts), powered by auto-registered Cloudflare WARP over a patched AmneziaWG core (`com.zaneschepke:amneziawg-android:2.3.7`).
 
 ## Naming & Compatibility
-- User-facing app name is **Kadife** (`v2.1.0`, `versionCode = 8`, `targetSdk = 36`, `minSdk = 26`).
+- User-facing app name is **Kadife** (`v2.2.0`, `versionCode = 9`, `targetSdk = 36`, `minSdk = 26`).
 - `applicationId` / `namespace` (`app.perde.vpn`), DataStore name (`perde_prefs_v1`), and core class names (`PerdeApplication`, `PerdeViewModel`, `PerdeRepository`, `PerdeConfigCodec`, `PerdeTileService`) intentionally stay unchanged to preserve in-place upgrades, existing encrypted DataStore data, and native JNI/socket bindings.
 
 ## Authoritative Pointers
